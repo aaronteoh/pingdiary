@@ -1,0 +1,1004 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Network health</title>
+<!-- Opened straight from disk: no server, no internet. The logger (pingdiary/dashboard.py) writes
+     recent.js every minute and history.js every hour next to this page; the page loads them again
+     every minute. demo.js is simulated data for the Demo switch. Chart library: uPlot (MIT), bundled. -->
+<link rel="stylesheet" href="vendor/uPlot.min.css">
+<style>
+:root {
+  color-scheme: light;
+  --page: #f9f9f9; --surface: #ffffff; --ink: #191919; --ink2: #666666;
+  --grid: #e7e7e7; --axis: #c2c2c2; --border: rgba(11,11,11,0.10); --wash: rgba(11,11,11,0.04);
+  --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --s5: #ee7fac; --s6: #008a17; --s7: #6a4ce2; --s8: #ec4647;
+  --good: #0aac23; --warning: #fbb315; --serious: #f18a59; --critical: #dc3c3d; --asleep: #dcdcdc; --elsewhere: #b8d3f3;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink2: #9c9c9c;
+    --grid: #303030; --axis: #474747; --border: rgba(255,255,255,0.10); --wash: rgba(255,255,255,0.05);
+    --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #eb6263;
+    --asleep: #3a3a3a; --elsewhere: #23405f;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { scrollbar-gutter: stable; }  /* the header doesn't shift when the page gets shorter or longer */
+body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 1240px; margin: 0 auto; padding: 24px 24px 64px; }
+h1 { font-size: 22px; font-weight: 600; margin: 0; }
+h2 { font-size: 15px; font-weight: 600; margin: 0; }
+p { margin: 0; }
+a { color: inherit; }
+button { font: inherit; color: inherit; }
+.muted { color: var(--ink2); }
+.small { font-size: 12px; }
+
+header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 24px; margin-bottom: 16px; }
+.badge { display: inline-block; margin-left: 10px; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600;
+  background: var(--warning); color: #0b0b0b; vertical-align: 3px; }
+.right { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.stale { color: var(--critical); }
+.iconbtn { border: 1px solid var(--border); background: var(--surface); border-radius: 8px; padding: 3px 9px; cursor: pointer; color: var(--ink2); }
+.iconbtn:hover { color: var(--ink); }
+
+/* filter row */
+.filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; margin-bottom: 20px; }
+.seg { display: inline-flex; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 2px; }
+.seg button { font-size: 13px; color: var(--ink2); background: none; border: 0; border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+.seg button:hover:not(:disabled) { background: var(--wash); color: var(--ink); }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--surface); font-weight: 600; }
+.seg button:disabled { opacity: .35; cursor: not-allowed; }
+.flabel { font-size: 12px; color: var(--ink2); margin-right: 6px; }
+.custom { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+.custom input { font: inherit; font-size: 13px; color: var(--ink); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 3px 6px; }
+
+/* cards */
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; }
+.cardhead { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 12px; margin-bottom: 8px; }
+.cardhead .unit { font-size: 12px; color: var(--ink2); white-space: nowrap; }
+.grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }  /* lets charts shrink with the window */
+h2.section { margin: 32px 0 12px; font-size: 17px; }
+@media (max-width: 900px) { .grid2 { grid-template-columns: minmax(0, 1fr); } }
+
+/* (i) explanations: shown on hover or keyboard focus */
+.info { position: relative; display: inline-grid; place-items: center; width: 16px; height: 16px; margin-left: 6px; border-radius: 50%;
+  border: 1px solid var(--axis); color: var(--ink2); font: 600 10px/1 system-ui; cursor: help; vertical-align: 1px; }
+.info::before { content: "i"; }
+.info:hover, .info:focus { color: var(--ink); border-color: var(--ink2); outline: none; }
+.info::after { content: attr(data-tip); position: absolute; left: -8px; top: 22px; z-index: 10; width: max-content; max-width: 300px;
+  background: var(--surface); color: var(--ink); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px;
+  font: 400 12px/1.45 system-ui; box-shadow: 0 4px 16px rgba(0,0,0,.14); white-space: normal; text-align: left;
+  pointer-events: none; display: none; }
+.info:hover::after, .info:focus::after { display: block; }
+
+/* headline */
+.hero { display: grid; grid-template-columns: minmax(240px, 1fr) 2fr; gap: 16px; margin-bottom: 16px; }
+@media (max-width: 900px) { .hero { grid-template-columns: minmax(0, 1fr); } }
+.heronum { font-size: 48px; font-weight: 600; line-height: 1.05; letter-spacing: -0.5px; margin: 6px 0; }
+.status { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; }
+.dot { flex: none; width: 18px; height: 18px; border-radius: 50%; display: inline-grid; place-items: center; font-style: normal;
+  font-size: 11px; font-weight: 700; color: #fff; }
+.tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+@media (max-width: 700px) { .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.lbl { font-size: 13px; color: var(--ink2); }
+.val { font-size: 28px; font-weight: 600; margin: 4px 0 2px; }
+.val small { font-size: 14px; font-weight: 500; color: var(--ink2); margin-left: 3px; }
+.sub { font-size: 12px; color: var(--ink2); }
+.summary ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.summary li { display: flex; gap: 10px; align-items: flex-start; max-width: 110ch; }
+.summary li .dot { margin-top: 1px; }
+
+/* keys */
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12px; color: var(--ink2); margin: 0 0 6px; }
+.key { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; }
+.lkey { display: inline-block; width: 14px; height: 2px; margin-right: 6px; vertical-align: 3px; border-radius: 1px; }
+.dkey { display: inline-block; width: 16px; border-top: 1.5px dashed var(--ink2); margin-right: 6px; vertical-align: 3px; }
+.sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+
+/* charts */
+.chart { position: relative; }
+.uplot { font-family: inherit; }
+.u-select { background: var(--wash); }
+.u-cursor-x { border-right: 1px solid var(--axis) !important; }
+.tt { position: absolute; z-index: 5; pointer-events: none; background: var(--surface); color: var(--ink); border: 1px solid var(--border);
+  border-radius: 8px; padding: 8px 10px; font-size: 12px; min-width: 150px; box-shadow: 0 4px 16px rgba(0,0,0,.12); white-space: nowrap; }
+.tt .t { color: var(--ink2); margin-bottom: 4px; }
+.tt .r { display: flex; align-items: center; gap: 6px; }
+.tt .r b { font-weight: 600; min-width: 52px; }
+.tt .r span { color: var(--ink2); }
+.empty { display: grid; place-items: center; color: var(--ink2); font-size: 13px; border: 1px dashed var(--grid); border-radius: 8px; }
+
+/* insight cards */
+.big { font-size: 26px; font-weight: 600; }
+.grade { display: inline-grid; place-items: center; width: 44px; height: 44px; border-radius: 10px; font-size: 22px; font-weight: 700;
+  color: #fff; margin-right: 12px; flex: none; }
+.row { display: flex; align-items: center; margin: 4px 0 10px; }
+.segbar { display: flex; gap: 2px; height: 28px; margin: 4px 0 8px; }
+.segbar div { border-radius: 4px; color: #fff; font-size: 12px; font-weight: 600; display: flex; align-items: center; padding-left: 8px;
+  overflow: hidden; white-space: nowrap; min-width: 2px; }
+
+/* heatmap */
+.heat { display: grid; grid-template-columns: 34px repeat(24, minmax(0, 1fr)); gap: 2px; font-size: 11px; color: var(--ink2); }
+.heat .c { height: 22px; border-radius: 3px; }
+.heat .c.none { background: var(--wash); }
+.heat .hl { text-align: center; }
+.heat .c:hover { outline: 2px solid var(--ink); outline-offset: -1px; }
+.ramp { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--ink2); margin-top: 8px; }
+.ramp .bar { width: 120px; height: 8px; border-radius: 4px; }
+
+/* tables */
+details { margin-top: 8px; }
+summary { cursor: pointer; color: var(--ink2); font-size: 12px; }
+.tablewrap { max-height: 360px; overflow: auto; margin-top: 8px; border: 1px solid var(--border); border-radius: 8px; }
+table { border-collapse: collapse; width: 100%; font-size: 12px; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+th { position: sticky; top: 0; background: var(--surface); color: var(--ink2); font-weight: 600; }
+td.n, th.n { text-align: right; }
+/* ISP summary: its own tab, printable */
+#report { max-width: 820px; margin: 0 auto; padding: 32px 24px 48px; }
+#report h1 { font-size: 22px; }
+#report h2 { font-size: 15px; margin: 22px 0 8px; }
+#report .kv { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 16px; }
+#report .kv div { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
+#report .kv b { display: block; font-size: 20px; }
+#report ul { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
+#report table { border: 1px solid var(--grid); }
+#report td.worst { font-weight: 700; }
+#report .note { font-size: 11px; color: var(--ink2); margin-top: 4px; }
+#report .foot { margin-top: 22px; font-size: 11px; color: var(--ink2); }
+.printbar { display: flex; gap: 12px; align-items: center; margin-bottom: 20px; }
+@page { size: A4; margin: 14mm; }
+@media print {
+  :root { --page: #fff; --surface: #fff; --ink: #000; --ink2: #444; --grid: #ccc; --border: #bbb; }
+  .noprint { display: none !important; }
+  #report { padding: 0; max-width: none; }
+  #report h2, #report tr { break-inside: avoid; }
+}
+.linkbtn { border: 0; background: none; color: var(--ink2); text-decoration: underline; cursor: pointer; font-size: 12px; padding: 8px 0 0; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1>Network health<span id="demobadge" class="badge" hidden>Simulated data</span></h1>
+      <p class="muted" id="subtitle">Loading…</p>
+    </div>
+    <div class="right">
+      <span class="small muted" id="updated"></span>
+      <button class="iconbtn" id="refresh" title="Load the latest data now" aria-label="Refresh">↻</button>
+      <span class="seg" id="source" aria-label="Data"></span>
+    </div>
+  </header>
+
+  <div class="filters" role="toolbar" aria-label="Time filters">
+    <div><span class="flabel">Period</span><span class="seg" id="ranges"></span></div>
+    <span class="custom" id="custom" hidden>
+      <input type="date" id="from" aria-label="From"> – <input type="date" id="to" aria-label="To">
+      <button class="iconbtn" id="customoff" title="Back to the period buttons" aria-label="Close custom period">✕</button>
+    </span>
+    <div><span class="flabel">Detail</span><span class="seg" id="steps"></span></div>
+    <div id="netwrap" hidden><span class="flabel">Network</span><span class="seg" id="nets"></span><span class="info" tabindex="0"
+      data-tip="Each network is shown by its router's hardware (MAC) address: macOS hides Wi-Fi names. Mesh points of one router share an address. Pick one to see only its figures. To tell which is which, run `python3 -m pingdiary check` while connected."></span></div>
+    <button class="iconbtn" style="margin-left:auto" id="ispbtn" title="A summary of this period for your ISP, to print or save as PDF">Summary for your ISP ↗</button>
+  </div>
+
+  <div id="nodata" class="card" hidden>
+    <p>No data from your logger here yet. Install it with <code>python3 -m pingdiary install</code>, then open this page with
+      <code>python3 -m pingdiary dashboard</code>.</p>
+    <button class="linkbtn" id="trydemo">See the demo meanwhile</button>
+  </div>
+
+  <div id="content" hidden>
+    <div class="hero">
+      <div class="card">
+        <div class="lbl">Internet up<span class="info" tabindex="0" data-tip="Share of the measured minutes when the internet answered. Reliable: 99.9% or more (under 45 minutes down a month). Some outages: 99–99.9%. Unreliable: under 99% (over 7 hours a month)."></span></div>
+        <div class="heronum" id="uptime">–</div>
+        <div id="upstatus"></div>
+        <p class="sub" id="upsentence" style="margin-top:8px"></p>
+      </div>
+      <div class="tiles" id="tiles"></div>
+    </div>
+
+    <div class="card summary"><ul id="summary"></ul></div>
+
+    <div class="stack" style="margin-top:16px">
+      <div class="card">
+        <div class="cardhead"><h2>Was it working?<span class="info" tabindex="0" id="stripinfo"></span></h2></div>
+        <div class="legend" id="lg-strip"></div>
+        <div class="chart" id="c-strip"></div>
+      </div>
+
+      <div class="grid2">
+        <div class="card">
+          <div class="cardhead"><h2>Download<span class="info" tabindex="0" data-tip="One dot per speed test. Tests run every few hours, only while you're away from the Mac, so they don't slow you down."></span></h2><span class="unit">Mbps · higher is better</span></div>
+          <div class="legend" id="lg-down"></div>
+          <div class="chart" id="c-down"></div>
+        </div>
+        <div class="card">
+          <div class="cardhead"><h2>Upload<span class="info" tabindex="0" data-tip="One dot per speed test. Upload matters for video calls, sending files and backups."></span></h2><span class="unit">Mbps · higher is better</span></div>
+          <div class="legend" id="lg-up"></div>
+          <div class="chart" id="c-up"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="cardhead"><h2>Ping<span class="info" tabindex="0" data-tip="How long a message takes to reach Cloudflare (1.1.1.1) and Google (8.8.8.8) and come back; both answer from a data centre near you. Under 20 ms is excellent, over 100 ms feels sluggish. The grey line is your own router: if only the purple line rises, the delay is beyond your home."></span></h2><span class="unit">ms · lower is better</span></div>
+        <div class="legend" id="lg-ping"></div>
+        <div class="chart" id="c-ping"></div>
+        <details><summary>Show as a table</summary><div class="tablewrap" id="t-ping"></div></details>
+      </div>
+
+      <div class="grid2">
+        <div class="card">
+          <div class="cardhead"><h2>Packet loss<span class="info" tabindex="0" data-tip="Share of pings to the internet that never came back. Even 1–2% makes calls choppy; 100% is an outage."></span></h2><span class="unit">% · lower is better</span></div>
+          <div class="legend" id="lg-loss"></div>
+          <div class="chart" id="c-loss"></div>
+        </div>
+        <div class="card">
+          <div class="cardhead"><h2>Wi-Fi signal<span class="info" tabindex="0" data-tip="How strongly the Mac hears the router: closer to zero is stronger. Above −60 dBm (upper dashed line) is excellent, −60 to −70 is fine, below −70 (lower line) is weak. 2.4 GHz usually shows a stronger signal than 5 GHz - it reaches further - but carries less, so 5 GHz is usually still faster."></span></h2><span class="unit">dBm · higher is better</span></div>
+          <div class="legend" id="lg-rssi"></div>
+          <div class="chart" id="c-rssi"></div>
+        </div>
+      </div>
+    </div>
+
+    <h2 class="section">Behind the numbers</h2>
+    <div class="grid2" id="insights"></div>
+    <div class="card" style="margin-top:16px">
+      <div class="cardhead"><h2>When is it worst?<span class="info" tabindex="0" id="heatinfo"></span></h2><span class="seg" id="heatmetric"></span></div>
+      <div class="heat" id="heat"></div>
+      <div class="ramp" id="heatramp"></div>
+    </div>
+
+    <h2 class="section">Speed tests<span class="info" tabindex="0" data-tip="Newest first. The result link opens Ookla's own record of the test - useful evidence for your ISP."></span></h2>
+    <div class="card"><div id="t-tests"></div></div>
+  </div>
+</main>
+<article id="report" hidden></article>
+
+<script src="vendor/uPlot.iife.min.js"></script>
+<script>
+"use strict";
+// ---------- settings ----------
+const H = 3600, D = 86400;
+const RANGES = [["6h", 6*H], ["24h", D], ["7d", 7*D], ["30d", 30*D], ["90d", 90*D], ["1y", 365*D], ["All", Infinity]];
+const STEP_SEC = { minute: 60, "15min": 900, hour: H, day: D };
+const STEP_LABEL = { minute: "Minute", "15min": "15 min", hour: "Hour", day: "Day" };
+const STEP_WORD = { minute: "minute", "15min": "15 minutes", hour: "hour", day: "day" };
+const NET_COLORS = ["--s7", "--s5", "--s3", "--s4", "--s6", "--s2", "--s1", "--s8"];  // per network, in the order first seen
+// Colour follows the connection, always in this order (never re-assigned when filtering).
+const CONN_ORDER = ["Wi-Fi 5 GHz", "Wi-Fi 2.4 GHz", "Ethernet", "Wi-Fi 6 GHz", "iPhone hotspot", "iPhone USB", "Wi-Fi", "Other"];
+const SUMMARY = location.hash.startsWith("#summary/") ? location.hash.split("/") : null;
+const state = { src: SUMMARY ? SUMMARY[1] : location.hash === "#demo" ? "demo" : "mine", range: "7d", step: "auto", win: null, heat: "ping", allTests: false, net: "all" };
+if (SUMMARY) { state.win = [+SUMMARY[2], +SUMMARY[3]]; state.net = SUMMARY[4]; }
+const sources = { mine: null, demo: null };  // {R: recent, Hs: history, M: model built from them}
+let mineMissing = false;
+const charts = {};
+
+// ---------- helpers ----------
+const $ = id => document.getElementById(id);
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const connColor = c => css("--s" + (CONN_ORDER.indexOf(c) + 1 || 8));
+const el = (tag, props = {}, ...kids) => { const e = document.createElement(tag); Object.assign(e, props);
+  for (const k of kids) e.append(k); return e; };   // text via textContent/append only: never innerHTML with data
+const ok = x => x != null;
+const sum = a => a.reduce((x, y) => x + y, 0);
+const mean = a => a.length ? sum(a) / a.length : null;
+const sorted = a => [...a].sort((x, y) => x - y);
+const median = a => { if (!a.length) return null; const s = sorted(a), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m-1] + s[m]) / 2; };
+const pct = (a, p) => { if (!a.length) return null; const s = sorted(a); return s[Math.min(s.length - 1, Math.floor(p * s.length))]; };
+const mode = a => { const n = new Map(); let best = null, bn = 0; for (const x of a) { const c = (n.get(x) || 0) + 1; n.set(x, c); if (c > bn) { best = x; bn = c; } } return best; };
+const fmt = (v, d = 0) => v == null || Number.isNaN(v) ? "–" : v.toLocaleString(undefined, {maximumFractionDigits: d, minimumFractionDigits: d});
+const fmtMs = v => v == null ? "–" : v < 10 ? fmt(v, 1) : fmt(v);
+const dur = min => min < 60 ? `${Math.round(min)} min` : min < 48*60 ? `${fmt(min/60, min < 600 ? 1 : 0)} h` : `${fmt(min/1440, 1)} days`;
+const dt = t => new Date(t * 1000).toLocaleString(undefined, {weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"});
+const day = t => new Date(t * 1000).toLocaleDateString(undefined, {day: "numeric", month: "short", year: "numeric"});
+const hhmm = t => new Date(t * 1000).toLocaleTimeString(undefined, {hour: "2-digit", minute: "2-digit"});
+const info = tip => { const i = el("span", {className: "info", tabIndex: 0}); setTip(i, tip); return i; };
+const setTip = (i, tip) => { i.dataset.tip = tip; i.setAttribute("aria-label", tip); };
+const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+// Start of the local minute/15 min/hour/day containing t, and the start of the next one.
+const floorTo = (t, s) => {
+  if (s === D) { const d = new Date(t * 1000); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() / 1000; }
+  const off = -new Date(t * 1000).getTimezoneOffset() * 60; return Math.floor((t + off) / s) * s - off; };
+const nextStep = (t, s) => s === D ? floorTo(t + D + 3 * H, D) : t + s;
+const inputDate = t => { const d = new Date(t * 1000); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+const parseDate = s => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d).getTime() / 1000; };
+
+// ---------- the data model ----------
+// Grouping rules: minutes logged and minutes down are totals; packet loss is the average;
+// ping, router ping and signal are medians (one spike doesn't move "typical"); "slowest 5%" is
+// the 95th percentile of the minutes; the connection is the most common one.
+function fromMinutes(t, rs) {
+  const ping = rs.map(r => r.ping).filter(ok);
+  return { t, measured: rs.length, down: sum(rs.map(r => r.down)), loss: mean(rs.map(r => r.loss)), ping: median(ping),
+           p95: pct(ping, 0.95), router: median(rs.map(r => r.router).filter(ok)), rssi: median(rs.map(r => r.rssi).filter(ok)),
+           conn: mode(rs.map(r => r.conn)), net: mode(rs.map(r => r.net)) };
+}
+// Days from hours: the same, with medians taken over the day's hours.
+function fromHours(t, rs) {
+  const m = sum(rs.map(r => r.measured));
+  return { t, measured: m, down: sum(rs.map(r => r.down)), loss: sum(rs.map(r => r.loss * r.measured)) / m,
+           ping: median(rs.map(r => r.ping).filter(ok)), p95: median(rs.map(r => r.p95).filter(ok)),
+           router: median(rs.map(r => r.router).filter(ok)), rssi: median(rs.map(r => r.rssi).filter(ok)), conn: mode(rs.map(r => r.conn)),
+           net: mode(rs.map(r => r.net)) };
+}
+function group(recs, s, make) {
+  const g = new Map();
+  for (const r of recs) { const k = floorTo(r.t, s); let a = g.get(k); if (!a) g.set(k, a = []); a.push(r); }
+  return [...g].map(([t, rs]) => make(t, rs));
+}
+const rows = (cols, names) => cols.t.map((_, i) => Object.fromEntries(Object.keys(cols).map(k => [k, k === "conn" ? names[cols[k][i]] : cols[k][i]])));
+function runs(mins) {  // outages: consecutive "down" minutes -> [start, minutes, network, minutes the router answered]
+  const out = []; let run = null;
+  for (const r of mins) {
+    if (!r.down) { run = null; continue; }
+    if (!(run && r.t - (run[0] + 60 * run[1]) <= 60)) out.push(run = [r.t, 0, r.net, 0]);
+    run[1]++; run[3] += r.router != null ? 1 : 0;
+  }
+  return out;
+}
+function buildModel(R, Hs) {
+  const minutes = rows(R.minutes, R.conns).map(r => Object.assign(r, { measured: 1, p95: null }));
+  let hours = Hs ? rows(Hs.hours, Hs.conns) : [];
+  const after = hours.length ? hours[hours.length - 1].t + H : -Infinity;  // hours history.js doesn't have yet
+  hours = hours.concat(group(minutes.filter(r => r.t >= after), H, fromMinutes));
+  const old = x => x < R.since;
+  const nets = [...new Set(hours.map(h => h.net).filter(ok))];  // networks (router MACs), in the order first seen
+  return {
+    now: R.generated, first: R.first, since: R.since, minutes, hours, nets,
+    tests: (Hs ? Hs.tests.filter(t => old(t.ts)) : []).concat(R.tests),
+    sleeps: (Hs ? Hs.sleeps.filter(s => old(s[1])) : []).concat(R.sleeps),
+    outages: (Hs ? Hs.outages.filter(o => old(o[0] + 60 * o[1])) : []).concat(runs(minutes)),
+  };
+}
+function model() { const s = sources[state.src]; if (!s) return null; if (!s.M) s.M = buildModel(s.R, s.Hs); return s.M; }
+
+// ---------- the current view: period, detail, one bucket per step (gaps included) ----------
+function view() {
+  const M = model(), now = M.now;
+  let x0, x1;
+  if (state.win) [x0, x1] = state.win;
+  else { const s = RANGES.find(r => r[0] === state.range)[1]; x0 = s === Infinity ? M.first : Math.max(M.first, now - s); x1 = now; }
+  const span = x1 - x0, recent = x0 >= M.since - 60;
+  // what each detail level allows (minute data is kept for the last 7 days; no minutes over a year)
+  const allowed = {
+    minute: recent && span <= 7*D ? "" : "Minute detail is kept for the last 7 days",
+    "15min": recent && span >= H ? "" : "15-minute detail is kept for the last 7 days",
+    hour: span <= 120*D ? "" : "Too many hours for one chart: pick a period up to 120 days",
+    day: span >= 3*D ? "" : "Day detail needs a period of 3 days or more",
+  };
+  const auto = recent && span <= 6*H ? "minute" : recent && span <= 3*D ? "15min" : span <= 30*D ? "hour" : "day";
+  const step = state.step !== "auto" && !allowed[state.step] ? state.step : auto;
+  const s = STEP_SEC[step], g0 = floorTo(x0, s);
+  // One network picked: records from the others are left out (null = router unknown, e.g. while offline)
+  if (state.net !== "all" && !M.nets.includes(state.net)) state.net = "all";
+  const oneNet = state.net !== "all", mine = net => !oneNet || net == null || net === state.net;
+  const inView = r => r.t >= g0 && r.t < x1;
+  const src = step === "minute" || step === "15min" ? M.minutes.filter(inView) : M.hours.filter(inView);
+  const own = src.filter(r => mine(r.net));
+  const recs = step === "minute" || step === "hour" ? own : group(own, s, step === "15min" ? fromMinutes : fromHours);
+  const byT = new Map(recs.map(r => [r.t, r]));
+  const xs = [], bs = [];
+  for (let t = g0; t < x1; t = nextStep(t, s)) { xs.push(t); bs.push(byT.get(t) || null); }
+  const elsewhereBy = new Map();  // minutes on another network, per bucket
+  for (const r of src) if (!mine(r.net)) { const k = floorTo(r.t, s); elsewhereBy.set(k, (elsewhereBy.get(k) || 0) + r.measured); }
+  const elsewhere = xs.map(t => elsewhereBy.get(t) || 0);
+  // minutes the Mac slept, per bucket
+  const asleep = xs.map(() => 0);
+  for (const [a, b] of M.sleeps) {
+    if (b <= g0 || a >= x1) continue;
+    let i = Math.max(0, xs.findIndex(t => t > a) - 1);
+    for (; i < xs.length && xs[i] < b; i++) {
+      const end = i + 1 < xs.length ? xs[i + 1] : nextStep(xs[i], s);
+      asleep[i] += Math.max(0, Math.min(b, end) - Math.max(a, xs[i])) / 60;
+    }
+  }
+  const col = k => bs.map(b => b ? b[k] : (k === "measured" || k === "down" ? 0 : null));
+  const allTests = M.tests.filter(t => mine(t.net));
+  const tests = allTests.filter(t => t.ts >= x0 && t.ts <= x1 && !t.error && t.down_mbps != null);
+  const outages = M.outages.filter(o => mine(o[2]) && o[0] + 60 * o[1] >= x0 && o[0] <= x1);
+  const hours = M.hours.filter(h => mine(h.net));
+  return { M, x0, x1, span, step, s, xs, col, asleep, elsewhere, tests, allTests, hours, outages, allowed, oneNet };
+}
+
+// ---------- header and filters ----------
+function renderTop(v) {
+  const demo = state.src === "demo";
+  $("source").replaceChildren(...[["mine", "My data"], ["demo", "Demo"]].map(([k, label]) => {
+    const b = el("button", {textContent: label}); b.setAttribute("aria-pressed", String(state.src === k));
+    b.onclick = () => setSource(k); return b;
+  }));
+  $("demobadge").hidden = !demo;
+  $("refresh").hidden = demo;
+  if (!v) { $("subtitle").textContent = demo ? "Loading…" : "No data yet"; $("updated").textContent = ""; return; }
+  $("subtitle").textContent = demo ? "Made-up example data, to show what the page tells you" : `Measured on this Mac since ${day(v.M.first)}`;
+  const age = Date.now() / 1000 - v.M.now;
+  $("updated").textContent = demo ? "" : age > 10 * 60 ? `Last data ${dt(v.M.now)} - is the logger running?` : `Updated ${hhmm(v.M.now)}`;
+  $("updated").className = "small " + (!demo && age > 10 * 60 ? "stale" : "muted");
+
+  $("ranges").replaceChildren(...RANGES.map(([k]) => {
+    const b = el("button", {textContent: k}); b.setAttribute("aria-pressed", String(!state.win && state.range === k));
+    b.onclick = () => { state.range = k; state.win = null; render(); }; return b;
+  }), (() => {
+    const b = el("button", {textContent: "Custom"}); b.setAttribute("aria-pressed", String(!!state.win));
+    b.onclick = () => { state.win = state.win || [v.x0, v.x1]; render(); }; return b;
+  })());
+  $("custom").hidden = !state.win;
+  const lo = inputDate(v.M.first), hi = inputDate(v.M.now);
+  for (const id of ["from", "to"]) { $(id).min = lo; $(id).max = hi; }
+  $("from").value = inputDate(v.x0); $("to").value = inputDate(v.x1 - 1);
+
+  const autoB = el("button", {textContent: "Auto"});
+  autoB.setAttribute("aria-pressed", String(state.step === "auto" || !!v.allowed[state.step]));
+  autoB.title = `Picks the detail for the period (now: one point per ${STEP_WORD[v.step]})`;
+  autoB.onclick = () => { state.step = "auto"; render(); };
+  $("steps").replaceChildren(autoB, ...Object.keys(STEP_SEC).map(k => {
+    const b = el("button", {textContent: STEP_LABEL[k]});
+    b.disabled = !!v.allowed[k]; b.title = v.allowed[k] || `One point per ${STEP_WORD[k]}`;
+    b.setAttribute("aria-pressed", String(state.step === k && !v.allowed[k]));
+    b.onclick = () => { state.step = k; render(); }; return b;
+  }));
+}
+function renderNets(v) {
+  $("netwrap").hidden = v.M.nets.length < 2;
+  $("nets").replaceChildren(...[["all", "All"], ...v.M.nets.map(n => [n, n])].map(([k, label]) => {
+    const b = el("button", {}, ...(k === "all" ? [] : [netKey(k)]), label); b.setAttribute("aria-pressed", String(state.net === k));
+    b.onclick = () => { state.net = k; render(); }; return b;
+  }));
+}
+function setCustomFromInputs() {
+  const M = model(); if (!M || !$("from").value || !$("to").value) return;
+  const a = Math.max(floorTo(M.first, D), parseDate($("from").value)), b = Math.min(M.now, parseDate($("to").value) + D);
+  if (b > a) { state.win = [a, b]; render(); }
+}
+
+// ---------- headline ----------
+function statusDot(level, label) {
+  const [color, icon] = { good: ["--good", "✓"], warning: ["--warning", "!"], critical: ["--critical", "✕"], info: ["--ink2", "i"] }[level];
+  const i = el("i", {className: "dot", textContent: icon}); i.style.background = css(color);
+  if (level === "warning") i.style.color = "#0b0b0b";
+  i.setAttribute("aria-label", label || { good: "Good", warning: "Warning", critical: "Problem", info: "Note" }[level]);
+  return i;
+}
+const lagOf = t => Math.max(t.loaded_ping_down_ms || 0, t.loaded_ping_up_ms || 0) - (t.ping_ms || 0);
+// Lag-under-load ("bufferbloat") grade: how much slower everything gets while the line is busy.
+function grade(ms) {
+  if (ms == null) return null;
+  const [, g, c] = [[5, "A+", "--good"], [30, "A", "--good"], [60, "B", "--good"], [200, "C", "--warning"], [400, "D", "--serious"], [Infinity, "F", "--critical"]].find(x => ms <= x[0]);
+  return { g, c, ms };
+}
+const LAG_TIP = "How much slower everything gets while the line is full (measured during speed tests: ping while downloading/uploading, minus normal ping). " +
+  "A+ under 5 ms, A under 30, B under 60, C under 200, D under 400, F more. Over 100 ms makes calls and games stutter while anyone downloads. Known as \"bufferbloat\"; a router setting called SQM or Smart Queue usually fixes it.";
+const netColor = n => css(NET_COLORS[model().nets.indexOf(n) % NET_COLORS.length]);
+const netKey = n => { const k = el("span", {className: "key"}); k.style.background = netColor(n); return k; };
+const currentConn = v => v.tests.length ? v.tests[v.tests.length - 1].conn : null;
+
+function renderHero(v) {
+  const measured = sum(v.col("measured")), down = sum(v.col("down"));
+  const up = measured ? 100 * (1 - down / measured) : null;
+  $("uptime").textContent = up == null ? "–" : (up >= 99.995 ? "100" : fmt(up, up >= 99 ? 2 : 1)) + "%";
+  const level = up == null ? "info" : up >= 99.9 ? "good" : up >= 99 ? "warning" : "critical";
+  const label = { info: "Not measured", good: "Reliable", warning: "Some outages", critical: "Unreliable" }[level];
+  $("upstatus").replaceChildren(el("span", {className: "status"}, statusDot(level, label), label));
+  const n = v.outages.length, longest = Math.max(0, ...v.outages.map(o => o[1]));
+  $("upsentence").textContent = up == null ? "Nothing was logged in this period." : !n ? "No outages while measured." :
+    `${plural(n, "outage")}, ${dur(down)} in total` + (n > 1 ? `, the longest ${dur(longest)}.` : ".");
+
+  const cur = currentConn(v), mine = v.tests.filter(t => t.conn === cur);
+  const g = grade(median(mine.map(lagOf).filter(x => x > 0)));
+  const key = c => { const k = el("span", {className: "key"}); k.style.background = connColor(c); return k; };
+  const tile = (lbl, tip, val, unit, ...sub) => el("div", {className: "card"}, el("div", {className: "lbl"}, lbl, info(tip)),
+    el("div", {className: "val"}, val, el("small", {textContent: unit})), el("div", {className: "sub"}, ...sub));
+  const usually = f => { const a = mine.map(f).filter(ok); return a.length >= 5 ? ` · usually ${fmt(pct(a, 0.1))}–${fmt(pct(a, 0.9))}` : ` · ${plural(a.length, "test")}`; };
+  const speedTip = "The middle (median) speed test result on your current connection in this period. \"Usually\" is the range of the middle 80% of tests.";
+  $("tiles").replaceChildren(
+    tile("Download", speedTip, fmt(median(mine.map(t => t.down_mbps))), "Mbps", ...(cur ? [key(cur), cur + usually(t => t.down_mbps)] : ["no speed tests"])),
+    tile("Upload", speedTip, fmt(median(mine.map(t => t.up_mbps))), "Mbps", ...(cur ? [key(cur), cur + usually(t => t.up_mbps)] : ["no speed tests"])),
+    tile("Ping", "Typical (median) time to Cloudflare and Google and back. Under 20 ms is excellent, 20–50 ms good, over 100 ms sluggish.",
+      fmtMs(median(v.col("ping").filter(ok))), "ms", "typical"),
+    tile("Lag when busy", LAG_TIP, g ? g.g : "–", "", g ? `+${fmt(g.ms)} ms while the line is full` : "needs a speed test"));
+}
+
+// ---------- plain words: only what's worth saying for this period ----------
+function worstHours(v) {  // typical ping by hour of day over at least 28 days: which hours stand out?
+  const x0 = Math.max(v.M.first, v.x1 - Math.max(v.span, 28 * D)), byHour = Array.from({length: 24}, () => []);
+  for (const h of v.hours) if (h.t >= x0 && h.t < v.x1 && ok(h.ping)) byHour[new Date(h.t * 1000).getHours()].push(h.ping);
+  if (byHour.filter(h => h.length >= 3).length < 18) return null;  // a pattern needs each hour seen on a few days
+  const med = byHour.map(median), all = median(med.filter(ok)), bad = med.map(m => ok(m) && m > all * 1.3);
+  let best = null;
+  for (let s = 0; s < 24; s++) {
+    if (!bad[s] || bad[(s + 23) % 24]) continue;
+    let n = 0; while (n < 24 && bad[(s + n) % 24]) n++;
+    if (!best || n > best[1]) best = [s, n];
+  }
+  return best ? { from: best[0], to: (best[0] + best[1]) % 24, typical: all, peak: Math.max(...med.filter(ok)) } : { steady: true };
+}
+function renderSummary(v) {
+  const items = [], add = (level, text) => items.push(el("li", {}, statusDot(level), el("span", {textContent: text})));
+  const measured = sum(v.col("measured")), down = sum(v.col("down")), up = measured ? 100 * (1 - down / measured) : null;
+  if (v.outages.length && up < 99.9) add(up >= 99 ? "warning" : "critical",
+    `Your internet went down ${plural(v.outages.length, "time")}, ${dur(down)} in total. Worth raising with your ISP: the speed tests below are your evidence.`);
+  else if (measured) add("good", v.outages.length ? `The internet went down ${plural(v.outages.length, "time")} (${dur(down)} in total), still up ${fmt(up, 2)}% of the measured time.` : "Your internet stayed up the whole time it was measured.");
+
+  const cur = currentConn(v), med = c => median(v.tests.filter(t => t.conn === c).map(t => t.down_mbps));
+  if (cur) {
+    const mine = sorted(v.tests.filter(t => t.conn === cur).map(t => t.down_mbps));
+    add("info", `Download on ${cur} is typically ${fmt(med(cur))} Mbps` +
+      (mine.length >= 5 ? `, usually between ${fmt(pct(mine, 0.1))} and ${fmt(pct(mine, 0.9))}.` : "."));
+    for (const o of CONN_ORDER.filter(c => c !== cur && v.tests.some(t => t.conn === c))) {
+      const a = med(cur), b = med(o);
+      if (a && b) add(b < a * 0.5 ? "warning" : "info", `On ${o} it was ${a > b ? fmt(a / b, 1) + "× slower" : fmt(b / a, 1) + "× faster"} (${fmt(b)} Mbps).`);
+    }
+    const g = grade(median(v.tests.filter(t => t.conn === cur).map(lagOf).filter(x => x > 0)));
+    if (g && "CDF".includes(g.g)) add(g.g === "C" ? "warning" : "critical",
+      `While something big uploads or downloads, everything else on ${cur} gets ${fmt(g.ms)} ms slower (grade ${g.g}). Turning on "SQM" or "Smart Queue" in the router usually fixes this.`);
+    const last = [...v.tests].reverse().find(t => t.conn === cur && t.tx_rate_mbps);
+    if (last && last.down_mbps / last.tx_rate_mbps > 0.6) add("warning",
+      `Your Wi-Fi link (${fmt(last.tx_rate_mbps)} Mbps) is probably what limits your speed: tests reach ${fmt(100 * last.down_mbps / last.tx_rate_mbps)}% of it. A stronger signal or 5 GHz raises it.`);
+  }
+  const wh = worstHours(v);
+  const hh = h => new Date(2000, 0, 1, h).toLocaleTimeString(undefined, {hour: "numeric", minute: "2-digit"});
+  if (wh && !wh.steady) add("warning", `Ping gets worse between ${hh(wh.from)} and ${hh(wh.to)} (up to ${fmtMs(wh.peak)} ms vs ${fmtMs(wh.typical)} ms usually) - a sign of a busy network at those hours.`);
+  else if (wh) add("good", "Ping is steady through the day - no rush-hour slowdown.");
+
+  const rssi = median(v.col("rssi").filter(ok));
+  if (rssi != null && rssi < -70) add("warning", `The Wi-Fi signal is weak (typically ${rssi} dBm). Moving closer to the router, or the router somewhere more central, should help.`);
+  // the ISP's public address for this home changed = the connection was dropped and re-made
+  let changes = 0, prev = null;
+  for (const t of v.allTests) { if (!t.public_ip || t.ts > v.x1) continue; if (prev && t.public_ip !== prev && t.ts >= v.x0) changes++; prev = t.public_ip; }
+  if (changes) add("info", `Your public internet address changed ${plural(changes, "time")}: each change usually means your ISP dropped and re-made the connection, a short outage your devices may not show.`);
+  const asleep = sum(v.asleep), away = sum(v.elsewhere), total = (v.x1 - v.x0) / 60;
+  const why = [asleep > total * 0.2 && `the Mac slept ${fmt(100 * asleep / total)}% of it`, away > total * 0.1 && `it was on other networks ${fmt(100 * away / total)}% of it`].filter(Boolean);
+  if (measured && measured < total * 0.5) add("info", `Only ${fmt(100 * measured / total)}% of this period was measured${v.oneNet ? " on this network" : ""}` +
+    (why.length ? ` (${why.join("; ")})` : "") + ". Outages while the Mac sleeps or is away can't be seen.");
+  $("summary").replaceChildren(...items);
+}
+
+// ---------- charts ----------
+function timeTicks(u, splits, ax, space, incr) {
+  return splits.map(t => {
+    const d = new Date(t * 1000);
+    if (incr >= 28 * D) return d.toLocaleDateString(undefined, {month: "short", year: "numeric"});
+    if (incr >= D || (d.getHours() === 0 && d.getMinutes() === 0)) return d.toLocaleDateString(undefined, {day: "numeric", month: "short"});
+    return d.toLocaleTimeString(undefined, {hour: "numeric", minute: "2-digit"});
+  });
+}
+const xAxis = () => ({ stroke: css("--ink2"), grid: { stroke: css("--grid"), width: 1 }, ticks: { stroke: css("--axis"), width: 1, size: 4 },
+  font: "12px system-ui", space: 64, values: timeTicks });
+const axes = unitFmt => [xAxis(), { stroke: css("--ink2"), grid: { stroke: css("--grid"), width: 1 }, ticks: { show: false }, size: 48,
+  font: "12px system-ui", values: (u, vals) => vals.map(unitFmt || (x => fmt(x))) }];
+
+// one tooltip per chart, shown only on the chart under the pointer (the others just show the crosshair)
+function tooltipPlugin(content) {
+  let tt, over, hovered = false;
+  return { hooks: {
+    init: u => {
+      over = u.over; tt = el("div", {className: "tt"}); tt.hidden = true; over.appendChild(tt);
+      over.addEventListener("mouseenter", () => hovered = true);
+      over.addEventListener("mouseleave", () => { hovered = false; tt.hidden = true; });
+    },
+    setCursor: u => {
+      const i = u.cursor.idx, r = hovered && i != null ? content(u, i) : null;
+      if (!r) { tt.hidden = true; return; }
+      tt.replaceChildren(el("div", {className: "t", textContent: r.title}), ...r.rows.map(([color, value, label, line]) => {
+        const k = el("span", {className: line ? "lkey" : "key"}); k.style.background = color || "transparent";
+        return el("div", {className: "r"}, k, el("b", {textContent: value}), el("span", {textContent: label}));
+      }));
+      tt.hidden = false;
+      const w = tt.offsetWidth, l = u.cursor.left;
+      tt.style.left = (l + 14 + w > over.clientWidth ? l - w - 14 : l + 14) + "px";
+      tt.style.top = Math.max(0, Math.min(u.cursor.top - 10, over.clientHeight - tt.offsetHeight)) + "px";
+    },
+  }};
+}
+function zoomTo(a, b) { if (b - a >= 30 * 60) { state.win = [Math.round(a), Math.round(b)]; render(); } }
+function makeChart(id, height, opts, data, v) {
+  const box = $(id);
+  if (charts[id]) { charts[id].destroy(); delete charts[id]; }
+  box.replaceChildren();
+  box.setAttribute("role", "img");
+  box.setAttribute("aria-label", `${box.closest(".card").querySelector("h2").firstChild.textContent}, ${day(v.x0)} to ${day(v.x1)}`);
+  if (!data) { const e = el("div", {className: "empty", textContent: "No data in this period"}); e.style.height = height + "px"; box.append(e); return; }
+  const u = new uPlot(Object.assign({
+    width: Math.max(200, box.clientWidth), height, legend: { show: false },
+    cursor: { sync: { key: "net" }, y: false, drag: { x: true, y: false, setScale: false }, points: { size: 8, width: 2, stroke: css("--surface") } },
+    scales: { x: { time: true, range: () => [v.x0, v.x1] } },
+  }, opts), data, box);
+  u.hooks.setSelect = (u.hooks.setSelect || []).concat(u => {  // drag across a chart to zoom in
+    if (u.select.width < 6) return;
+    const a = u.posToVal(u.select.left, "x"), b = u.posToVal(u.select.left + u.select.width, "x");
+    u.setSelect({width: 0, height: 0}, false); zoomTo(a, b);
+  });
+  u.over.addEventListener("dblclick", () => { if (state.win) { state.win = null; render(); } });
+  charts[id] = u;
+}
+function legend(id, items) {  // [label, color, kind]: dot | line | band | dash
+  $(id).replaceChildren(...items.map(([label, color, kind]) => {
+    const k = el("span", {className: { line: "lkey", band: "sw", dash: "dkey" }[kind] || "key"});
+    if (color) k.style.background = color; return el("span", {}, k, label);
+  }));
+}
+function bucketTitle(v, t) {
+  if (v.step === "day") return new Date(t * 1000).toLocaleDateString(undefined, {weekday: "short", day: "numeric", month: "short", year: "numeric"});
+  return v.step === "minute" ? dt(t) : `${dt(t)} – ${hhmm(t + v.s)}`;
+}
+
+function stripChart(v) {
+  const measured = v.col("measured"), down = v.col("down"), loss = v.col("loss");
+  const colors = { ok: css("--good"), loss: css("--warning"), down: css("--critical"), asleep: css("--asleep"), elsewhere: css("--elsewhere") };
+  const words = { ok: "Working", loss: "Some data lost", down: "Internet down", asleep: "Mac asleep", elsewhere: "On another network", none: "Not logged" };
+  const stateOf = i => !measured[i] ? (v.elsewhere[i] > 0 ? "elsewhere" : v.asleep[i] > 0 ? "asleep" : "none") : down[i] > 0 ? "down" : loss[i] >= 2 ? "loss" : "ok";
+  const away = v.oneNet && v.elsewhere.some(x => x > 0);
+  const net = v.col("net"), netRow = v.M.nets.length > 1;  // a thin row under the blocks: which network
+  legend("lg-strip", [["Working", colors.ok, "band"], ["Some data lost", colors.loss, "band"], ["Internet down", colors.down, "band"], ["Mac asleep", colors.asleep, "band"],
+    ...(away ? [["On another network", colors.elsewhere, "band"]] : []),
+    ...(netRow && !v.oneNet ? v.M.nets.filter(n => net.includes(n)).map(n => [n, netColor(n), "dot"]) : [])]);
+  setTip($("stripinfo"), `Each block is one ${STEP_WORD[v.step]}. Amber: 2% or more of pings lost. Red: the internet was down. ` +
+    `Grey: the Mac was asleep.${away ? " Light blue: the Mac was on another network." : ""} Blank: nothing logged.${netRow && !v.oneNet ? " The thin row underneath shows which network (router) the Mac was on." : ""} Drag across any chart to zoom in; double-click to zoom out.`);
+  makeChart("c-strip", netRow && !v.oneNet ? 76 : 64, {  // taller with the network row
+    axes: [xAxis(), { show: false }],
+    scales: { x: { time: true, range: () => [v.x0, v.x1] }, y: { range: [0, 1] } },
+    series: [{}, { paths: () => null, points: { show: false } }],
+    cursor: { sync: { key: "net" }, y: false, drag: { x: true, y: false, setScale: false }, points: { show: false } },
+    hooks: { draw: [u => {
+      const ctx = u.ctx, top = u.bbox.top, dpr = devicePixelRatio, row = netRow && !v.oneNet ? Math.round(5 * dpr) : 0;
+      const h = u.bbox.height - (row ? row + Math.round(2 * dpr) : 0);
+      for (let i = 0; i < v.xs.length; i++) {
+        const st = stateOf(i); if (st === "none") continue;
+        // whole pixels, so neighbouring blocks meet without seams
+        const a = Math.round(u.valToPos(Math.max(v.xs[i], v.x0), "x", true)), b = Math.round(u.valToPos(Math.min(v.xs[i] + v.s, v.x1), "x", true));
+        const w = Math.max(1, b - a - (b - a > 6 * dpr ? Math.round(dpr) : 0));
+        ctx.fillStyle = colors[st]; ctx.fillRect(a, top, w, h);
+        if (row && net[i]) { ctx.fillStyle = netColor(net[i]); ctx.fillRect(a, top + u.bbox.height - row, Math.max(1, b - a), row); }
+      }
+    }] },
+    plugins: [tooltipPlugin((u, i) => {
+      const st = stateOf(i), r = [[colors[st] || null, words[st], ""]];
+      if (measured[i]) { r.push([null, `${measured[i]} min`, "logged"]); if (down[i]) r.push([null, `${down[i]} min`, "down"]); if (loss[i]) r.push([null, fmt(loss[i], 1) + "%", "pings lost"]); }
+      if (v.asleep[i] >= 1) r.push([null, `${fmt(v.asleep[i])} min`, "asleep"]);
+      if (v.elsewhere[i]) r.push([null, `${fmt(v.elsewhere[i])} min`, "on another network"]);
+      if (netRow && net[i]) r.push([netColor(net[i]), net[i], "network"]);
+      return { title: bucketTitle(v, v.xs[i]), rows: r };
+    })],
+  }, v.xs.length ? [v.xs, v.xs.map(() => 1)] : null, v);
+}
+
+function speedChart(id, lgId, v, field) {
+  const conns = CONN_ORDER.filter(c => v.tests.some(t => t.conn === c));
+  if (!v.tests.length) { legend(lgId, []); return makeChart(id, 220, {}, null, v); }
+  // many tests in a narrow chart: small see-through dots plus a daily median line per connection
+  const dense = v.tests.length > Math.max(200, $(id).clientWidth) / 14;  // under ~14 px apart, ringed dots overlap
+  legend(lgId, [...conns.map(c => [c, connColor(c), "dot"]), ...(dense ? [["line: daily median", css("--ink2"), "line"]] : [])]);
+  const daily = {};
+  if (dense) for (const c of conns) daily[c] = group(v.tests.filter(t => t.conn === c).map(t => ({ t: t.ts, val: t[field] })), D,
+    (t, rs) => [t + 12 * H, median(rs.map(r => r.val))]).sort((a, b) => a[0] - b[0]);
+  const surface = css("--surface");
+  makeChart(id, 220, {
+    axes: axes(),
+    scales: { x: { time: true, range: () => [v.x0, v.x1] }, y: { range: (u, mn, mx) => [0, Math.max(10, mx * 1.1)] } },
+    series: [{}, ...conns.map(c => ({ stroke: connColor(c), paths: () => null,
+      points: dense ? { show: true, size: 5, width: 0, fill: connColor(c) + "80" } : { show: true, size: 10, width: 2, stroke: surface, fill: connColor(c) } }))],
+    cursor: { sync: { key: "net" }, y: false, drag: { x: true, y: false, setScale: false }, points: { show: false } },
+    hooks: { draw: [u => {  // daily median lines; a day without tests breaks the line
+      const ctx = u.ctx; ctx.save(); ctx.lineWidth = 2 * devicePixelRatio; ctx.lineJoin = ctx.lineCap = "round";
+      ctx.beginPath(); ctx.rect(u.bbox.left, u.bbox.top, u.bbox.width, u.bbox.height); ctx.clip();
+      for (const c of conns) {
+        const pts = daily[c]; if (!pts) continue;
+        ctx.strokeStyle = connColor(c); ctx.beginPath();
+        pts.forEach(([x, y], k) => { const px = u.valToPos(x, "x", true), py = u.valToPos(y, "y", true);
+          if (k && x - pts[k - 1][0] <= 1.5 * D) ctx.lineTo(px, py); else ctx.moveTo(px, py); });
+        ctx.stroke();
+      }
+      ctx.restore();
+    }] },
+    plugins: [tooltipPlugin((u, i) => { const t = v.tests[i]; return { title: `${dt(t.ts)} · ${t.conn}`, rows: [
+      [connColor(t.conn), `${fmt(t.down_mbps)} Mbps`, "download"], [null, `${fmt(t.up_mbps)} Mbps`, "upload"], [null, `${fmtMs(t.ping_ms)} ms`, "ping"]] }; })],
+  }, [v.tests.map(t => t.ts), ...conns.map(c => v.tests.map(t => t.conn === c ? t[field] : null))], v);
+}
+
+function pingChart(v) {
+  const ping = v.col("ping"), p95 = v.col("p95"), router = v.col("router"), purple = css("--s7"), gray = css("--ink2");
+  const band = v.step !== "minute";
+  legend("lg-ping", [["To the internet (typical)", purple, "line"], ...(band ? [["Slowest 5%", purple + "40", "band"]] : []), ["To your router", gray, "line"]]);
+  makeChart("c-ping", 240, {
+    axes: axes(),
+    scales: { x: { time: true, range: () => [v.x0, v.x1] }, y: { range: (u, mn, mx) => [0, band ? Math.max(20, Math.min(mx, (median(p95.filter(ok)) || mx) * 4) * 1.1) : Math.max(20, mx * 1.1)] } },
+    series: [{}, { stroke: purple, width: 2, points: { show: false } }, { stroke: "transparent", width: 0, points: { show: false } }, { stroke: gray, width: 1.5, points: { show: false } }],
+    bands: band ? [{ series: [2, 1], fill: purple + "26" }] : [],
+    plugins: [tooltipPlugin((u, i) => ping[i] == null && router[i] == null ? null : { title: bucketTitle(v, v.xs[i]), rows: [
+      [purple, `${fmtMs(ping[i])} ms`, "to the internet", true], ...(band ? [[purple, `${fmtMs(p95[i])} ms`, "slowest 5%", true]] : []),
+      [gray, `${fmtMs(router[i])} ms`, "to your router", true]] })],
+  }, ping.some(ok) ? [v.xs, ping, band ? p95 : ping.map(() => null), router] : null, v);
+  const r = v.xs.map((t, i) => [t, ping[i], p95[i], router[i]]).filter(x => x[1] != null).reverse().slice(0, 500);
+  $("t-ping").replaceChildren(table(["Time", "To the internet ms", "Slowest 5% ms", "To your router ms"], r.map(x => [bucketTitle(v, x[0]), fmtMs(x[1]), fmtMs(x[2]), fmtMs(x[3])]), [0, 1, 1, 1]));
+}
+
+function lossChart(v) {  // bars coloured by connection, like the speed tests
+  const loss = v.col("loss"), conn = v.col("conn");
+  const conns = CONN_ORDER.filter(c => conn.includes(c));
+  legend("lg-loss", conns.length > 1 ? conns.map(c => [c, connColor(c), "dot"]) : []);
+  makeChart("c-loss", 160, {
+    axes: axes(x => fmt(x, x > 0 && x < 1 ? 1 : 0) + "%"),
+    scales: { x: { time: true, range: () => [v.x0, v.x1] }, y: { range: (u, mn, mx) => [0, Math.max(2, mx)] } },
+    series: [{}, ...conns.map(c => ({ stroke: connColor(c), fill: connColor(c), width: 0, points: { show: false }, paths: uPlot.paths.bars({ size: [0.8, 24], align: 1 }) }))],
+    plugins: [tooltipPlugin((u, i) => loss[i] == null ? null : { title: bucketTitle(v, v.xs[i]), rows: [[connColor(conn[i]), fmt(loss[i], 1) + "%", "of pings lost · " + conn[i]]] })],
+  }, loss.some(ok) ? [v.xs, ...conns.map(c => loss.map((x, i) => conn[i] === c ? x : null))] : null, v);
+}
+
+function rssiChart(v) {
+  const rssi = v.col("rssi"), conn = v.col("conn"), ink2 = css("--ink2");
+  const conns = CONN_ORDER.filter(c => c.startsWith("Wi-Fi") && conn.includes(c));
+  legend("lg-rssi", [...conns.map(c => [c, connColor(c), "line"]), ["−60 excellent · −70 weak", null, "dash"]]);
+  makeChart("c-rssi", 160, {
+    axes: axes(),
+    scales: { x: { time: true, range: () => [v.x0, v.x1] }, y: { range: (u, mn, mx) => [Math.min(-80, mn - 3), Math.max(-40, mx + 3)] } },
+    series: [{}, ...conns.map(c => ({ stroke: connColor(c), width: 2, points: { show: false } }))],
+    hooks: { draw: [u => {  // reference lines: excellent / weak
+      const ctx = u.ctx, dpr = devicePixelRatio; ctx.save(); ctx.setLineDash([6 * dpr, 4 * dpr]); ctx.lineWidth = 1.5 * dpr; ctx.strokeStyle = ink2;
+      for (const val of [-60, -70]) { const y = u.valToPos(val, "y", true); ctx.beginPath(); ctx.moveTo(u.bbox.left, y); ctx.lineTo(u.bbox.left + u.bbox.width, y); ctx.stroke(); }
+      ctx.restore(); }] },
+    plugins: [tooltipPlugin((u, i) => rssi[i] == null ? null : { title: bucketTitle(v, v.xs[i]), rows: [[connColor(conn[i]), `${rssi[i]} dBm`, conn[i], true]] })],
+  }, rssi.some(ok) ? [v.xs, ...conns.map(c => rssi.map((r, i) => conn[i] === c ? r : null))] : null, v);
+}
+
+// ---------- behind the numbers ----------
+function renderInsights(v) {
+  const cards = [], card = (title, tip, ...kids) => cards.push(el("div", {className: "card"},
+    el("div", {className: "cardhead"}, el("h2", {}, title, info(tip))), ...kids));
+  const cur = currentConn(v);
+  const lagRows = CONN_ORDER.filter(c => v.tests.some(t => t.conn === c))
+    .map(c => [c, grade(median(v.tests.filter(t => t.conn === c).map(lagOf).filter(x => x > 0)))]).filter(r => r[1]);
+  const lead = lagRows.find(r => r[0] === cur) || lagRows[0];
+  if (lead) {
+    const g = el("span", {className: "grade", textContent: lead[1].g}); g.style.background = css(lead[1].c);
+    if (lead[1].c === "--warning") g.style.color = "#0b0b0b";
+    card("Lag when the line is busy", LAG_TIP,
+      el("div", {className: "row"}, g, el("div", {}, el("div", {className: "big", textContent: `+${fmt(lead[1].ms)} ms`}), el("div", {className: "sub", textContent: lead[0]}))),
+      el("p", {className: "sub", textContent: lead[1].ms > 100 ? "Calls and games will stutter while anyone is uploading or downloading." : "Fine for calls and games, even while the line is busy."}),
+      ...(lagRows.length > 1 ? [el("p", {className: "sub", style: "margin-top:4px", textContent: "Other connections: " + lagRows.filter(r => r !== lead).map(r => `${r[0]} ${r[1].g} (+${fmt(r[1].ms)} ms)`).join(" · ")})] : []));
+  }
+  const router = median(v.col("router").filter(ok)), inet = median(v.col("ping").filter(ok));
+  if (router != null && inet != null) {
+    const home = Math.min(router, inet), beyond = Math.max(0, inet - router), b = el("div", {className: "segbar"});
+    for (const [val, color] of [[home, css("--ink2")], [beyond, css("--s7")]]) {
+      const d = el("div", {textContent: `${fmtMs(val)} ms`}); d.style.background = color; d.style.flex = String(Math.max(val, 0.01)); b.append(d);
+    }
+    card("Where the delay happens", "Typical ping split in two: from the Mac to your router (your Wi-Fi), and from the router onwards (your ISP and the internet).", b,
+      el("div", {className: "legend"}, el("span", {}, el("span", {className: "sw", style: `background:${css("--ink2")}`}), "Mac ↔ router (Wi-Fi)"),
+        el("span", {}, el("span", {className: "sw", style: `background:${css("--s7")}`}), "Router ↔ internet (ISP)")),
+      el("p", {className: "sub", textContent: inet < 20 ? `${fmtMs(inet)} ms in total is excellent: neither your Wi-Fi nor your ISP slows things down.` :
+        home > beyond ? "Most of the delay is inside your home: the Wi-Fi, not your ISP. Moving closer to the router or using 5 GHz or Ethernet helps more than a new plan." :
+        "Most of the delay is beyond your router, in your ISP's network. Your Wi-Fi isn't the bottleneck."}));
+  }
+  $("insights").replaceChildren(...cards);
+}
+
+function renderHeat(v) {
+  const metrics = [["ping", "Ping"], ["loss", "Packet loss"], ["down", "Outages"]];
+  $("heatmetric").replaceChildren(...metrics.map(([k, label]) => {
+    const b = el("button", {textContent: label}); b.setAttribute("aria-pressed", String(state.heat === k));
+    b.onclick = () => { state.heat = k; renderHeat(view()); }; return b;
+  }));
+  const x0 = Math.max(v.M.first, v.x1 - Math.max(v.span, 28 * D));
+  const cells = Array.from({length: 7}, () => Array.from({length: 24}, () => []));
+  for (const h of v.hours) {
+    if (h.t < x0 || h.t >= v.x1 || !h.measured) continue;
+    const d = new Date(h.t * 1000), val = state.heat === "ping" ? h.ping : state.heat === "loss" ? h.loss : 100 * h.down / h.measured;
+    if (ok(val)) cells[(d.getDay() + 6) % 7][d.getHours()].push(val);
+  }
+  const agg = cells.map(r => r.map(c => !c.length ? null : state.heat === "ping" ? median(c) : mean(c)));
+  const vals = agg.flat().filter(ok);
+  const lo = state.heat === "ping" ? Math.min(...vals) : 0, hi = Math.max(...vals, state.heat === "ping" ? lo + 1 : 0.5);
+  const red = css("--critical"), unit = state.heat === "ping" ? " ms" : "%";
+  const color = x => red + Math.round((0.12 + 0.88 * Math.max(0, Math.min(1, (x - lo) / (hi - lo || 1)))) * 255).toString(16).padStart(2, "0");
+  const days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], kids = [el("div")];
+  for (let h = 0; h < 24; h++) kids.push(el("div", {className: "hl", textContent: h % 3 === 0 ? String(h).padStart(2, "0") : ""}));
+  agg.forEach((row, wd) => {
+    kids.push(el("div", {textContent: days[wd]}));
+    row.forEach((x, h) => {
+      const c = el("div", {className: "c" + (x == null ? " none" : "")}); if (x != null) c.style.background = color(x);
+      c.title = `${days[wd]} ${String(h).padStart(2, "0")}:00 · ` + (x == null ? "not measured" :
+        state.heat === "ping" ? `typical ping ${fmtMs(x)} ms` : state.heat === "loss" ? `${fmt(x, 2)}% of pings lost` : `down ${fmt(x, 2)}% of the time`);
+      kids.push(c);
+    });
+  });
+  $("heat").replaceChildren(...kids);
+  const days_ = Math.round((v.x1 - x0) / D);
+  setTip($("heatinfo"), `Each square is one hour of the week, over the last ${days_ <= 1 ? "day" : days_ + " days"}${v.span < 28 * D ? " (at least 4 weeks when there's data)" : ""}. Darker red is worse. A dark band in the evenings usually means your ISP's network is congested when everyone is online.`);
+  const bar = el("span", {className: "bar"}); bar.style.background = `linear-gradient(90deg, ${color(lo)}, ${color(hi)})`;
+  $("heatramp").replaceChildren(el("span", {textContent: vals.length ? fmt(lo, 1) + unit : ""}), bar, el("span", {textContent: vals.length ? fmt(hi, 1) + unit : "no data yet"}));
+}
+
+// ---------- the ISP summary: the facts for this period, printable ----------
+// Problems that repeat at the same times: one row per time slot (time of day, or weekday), over the period.
+// Only what points at the ISP: downtime, packet loss, ping added beyond the router, speed test results.
+function patternTable(v, slotOf, labels) {
+  const slots = labels.map(() => ({ hours: 0, measured: 0, down: 0, lossW: 0, beyond: [], speeds: [] }));
+  for (const h of v.hours) {
+    if (h.t < v.x0 || h.t >= v.x1 || !h.measured) continue;
+    const sl = slots[slotOf(new Date(h.t * 1000))];
+    sl.hours++; sl.measured += h.measured; sl.down += h.down; sl.lossW += (h.loss || 0) * h.measured;
+    if (ok(h.ping) && ok(h.router)) sl.beyond.push(Math.max(0, h.ping - h.router));
+  }
+  for (const t of v.tests) slots[slotOf(new Date(t.ts * 1000))].speeds.push(t.down_mbps);
+  const val = slots.map(sl => sl.hours < 3 ? null : {  // too little data in a slot says nothing
+    downPct: 100 * sl.down / sl.measured, loss: sl.lossW / sl.measured, beyond: median(sl.beyond), speed: median(sl.speeds), n: sl.speeds.length });
+  const seen = val.filter(Boolean);
+  // the worst slot, marked only when it clearly stands out from the typical slot
+  const worst = (k, hi) => { const xs = seen.filter(x => k !== "speed" || x.n >= 3).map(x => x[k]).filter(ok); if (xs.length < 2) return null;
+    const w = hi ? Math.max(...xs) : Math.min(...xs), m = median(xs);
+    return hi ? (w > 0 && w >= m * 1.25 ? w : null) : (w <= m * 0.9 ? w : null); };
+  const W = { downPct: worst("downPct", true), loss: worst("loss", true), beyond: worst("beyond", true), speed: worst("speed", false) };
+  const cell = (k, x, text) => { const td = el("td", {className: "n" + (x && ok(x[k]) && x[k] === W[k] ? " worst" : ""), textContent: text}); return td; };
+  const t = table(["", "Measured", "Down", "Packet loss", "Ping beyond router", "Download"], [], [0, 1, 1, 1, 1, 1]);
+  const tb = t.querySelector("tbody");
+  labels.forEach((label, i) => {
+    const x = val[i], sl = slots[i];
+    tb.append(el("tr", {}, el("td", {textContent: label}), el("td", {className: "n", textContent: sl.hours ? `${sl.hours} h` : "–"}),
+      cell("downPct", x, x ? (sl.down ? `${dur(sl.down)} (${fmt(x.downPct, 1)}%)` : "0") : "–"),
+      cell("loss", x, x ? fmt(x.loss, 2) + "%" : "–"),
+      cell("beyond", x, x && ok(x.beyond) ? fmtMs(x.beyond) + " ms" : "–"),
+      cell("speed", x, x && ok(x.speed) ? `${fmt(x.speed)} Mbps (${x.n})` : "–")));
+  });
+  return t;
+}
+function renderReport(v) {
+  $("report").hidden = false; document.querySelector("main").hidden = true;
+  const measured = sum(v.col("measured")), down = sum(v.col("down")), total = (v.x1 - v.x0) / 60;
+  const up = measured ? 100 * (1 - down / measured) : null, n = v.outages.length;
+  const tests = v.tests, conn = currentConn(v), mine = tests.filter(t => t.conn === conn);
+  const isp = mode(tests.map(t => t.isp).filter(ok)), ips = [...new Set(tests.map(t => t.public_ip).filter(ok))];
+  const lag = grade(median(mine.map(lagOf).filter(x => x > 0)));
+  const p = (cls, text) => el("p", {className: cls, textContent: text});
+  const box = (label, val, sub) => el("div", {}, el("span", {className: "small muted", textContent: label}), el("b", {textContent: val}), el("span", {className: "small muted", textContent: sub || ""}));
+  const range = f => { const a = mine.map(f).filter(ok); return a.length >= 5 ? `usually ${fmt(pct(a, 0.1))}–${fmt(pct(a, 0.9))}` : plural(a.length, "test"); };
+  const days = Math.round((v.x1 - v.x0) / D);
+
+  const facts = [];
+  if (n) {
+    const routerOk = v.outages.filter(o => o[3] != null && o[3] >= o[1]).length;
+    facts.push(`The internet was down ${plural(n, "time")}, ${dur(down)} in total, the longest ${dur(Math.max(...v.outages.map(o => o[1])))}.` +
+      (routerOk ? ` During ${routerOk === n ? (n === 1 ? "it" : "all of them") : `${routerOk} of them`}, the router still answered: the break was beyond the local network.` : ""));
+  } else if (measured) facts.push("The internet did not go down while measured.");
+  const wh = worstHours(v), hh = h => new Date(2000, 0, 1, h).toLocaleTimeString(undefined, {hour: "numeric", minute: "2-digit"});
+  if (wh && !wh.steady) facts.push(`Ping rises every day between ${hh(wh.from)} and ${hh(wh.to)}: up to ${fmtMs(wh.peak)} ms, against ${fmtMs(wh.typical)} ms the rest of the day.`);
+  let changes = 0, prev = null;
+  for (const t of v.allTests) { if (!t.public_ip || t.ts > v.x1) continue; if (prev && t.public_ip !== prev && t.ts >= v.x0) changes++; prev = t.public_ip; }
+  if (changes) facts.push(`The public IP address changed ${plural(changes, "time")}, each a sign the connection was dropped and re-made.`);
+  if (lag && "CDF".includes(lag.g)) facts.push(`Under load, latency rises by ${fmt(lag.ms)} ms (grade ${lag.g}).`);
+  const router = median(v.col("router").filter(ok)), rssi = median(v.col("rssi").filter(ok));
+  if (router != null && router < 10 && (rssi == null || rssi >= -70))
+    facts.push(`The local network was healthy: the router typically answered in ${fmtMs(router)} ms${rssi != null ? `, Wi-Fi signal ${rssi} dBm` : ""}.`);
+  if (measured < total * 0.95) facts.push(`The rest of the period the computer was asleep${v.oneNet ? " or on other networks" : ""}, so it isn't counted.`);
+
+  const outRows = [...v.outages].reverse().slice(0, 25).map(o => [dt(o[0]), hhmm(o[0] + 60 * o[1]), dur(o[1]),
+    o[3] == null ? "–" : o[3] >= o[1] ? "yes" : o[3] ? "partly" : "no"]);
+  const slow = [...mine].sort((a, b) => a.down_mbps - b.down_mbps).slice(0, 8).map(t => {
+    const url = t.result_url && /^https:\/\/www\.speedtest\.net\//.test(t.result_url) ? t.result_url : null;
+    return [dt(t.ts), fmt(t.down_mbps), fmt(t.up_mbps), fmtMs(t.ping_ms), t.server_name || "",
+      url ? el("a", {href: url, target: "_blank", rel: "noopener noreferrer", textContent: url.replace("https://www.", "")}) : "–"];
+  });
+  $("report").replaceChildren(
+    el("div", {className: "printbar noprint"}, el("button", {className: "iconbtn", textContent: "Print / Save as PDF", onclick: () => window.print()}), el("span", {className: "small muted", textContent: "In the print dialog, choose “Save as PDF”."})),
+    el("h1", {textContent: "Internet connection report" + (state.src === "demo" ? " (simulated data)" : "")}),
+    p("", `${day(v.x0)} – ${day(v.x1 - 1)} (${plural(days, "day")})`),
+    p("muted", [isp && `Provider: ${isp}`, ips.length && `Public IP: ${ips.join(", ")}`, conn && `Measured on: ${conn}`, v.oneNet && `Router: ${state.net}`].filter(Boolean).join(" · ")),
+    el("div", {className: "kv"},
+      box("Internet up", up == null ? "–" : (up >= 99.995 ? "100" : fmt(up, 2)) + "%", n ? `${plural(n, "outage")}, ${dur(down)}` : "no outages"),
+      box("Download", mine.length ? fmt(median(mine.map(t => t.down_mbps))) + " Mbps" : "–", mine.length ? range(t => t.down_mbps) : ""),
+      box("Upload", mine.length ? fmt(median(mine.map(t => t.up_mbps))) + " Mbps" : "–", mine.length ? range(t => t.up_mbps) : ""),
+      box("Ping, typical", fmtMs(median(v.col("ping").filter(ok))) + " ms", "to 1.1.1.1 and 8.8.8.8"),
+      box("Measured", fmt(100 * Math.min(1, measured / total)) + "%", "of the period"),
+      box("Speed tests", String(mine.length), lag ? `lag under load: ${lag.g}` : "")),
+    el("h2", {textContent: "Findings"}), el("ul", {}, ...facts.map(f => el("li", {textContent: f}))),
+    el("h2", {textContent: "By time of day"}),
+    patternTable(v, d => Math.floor(d.getHours() / 3), Array.from({length: 8}, (_, i) => `${String(3 * i).padStart(2, "0")}:00–${String(3 * i + 3).padStart(2, "0")}:00`)),
+    el("h2", {textContent: "By day of the week"}),
+    patternTable(v, d => (d.getDay() + 6) % 7, ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]),
+    p("note", "Bold: clearly worse than the other slots. Measured: hours logged in that slot over the period. Ping beyond router: the time added after the home router (the provider's part; Wi-Fi excluded). " +
+      "Download: typical speed test result (number of tests). Slots with under 3 hours of data are left blank."),
+    ...(outRows.length ? [el("h2", {textContent: "Outages" + (n > outRows.length ? ` (latest ${outRows.length} of ${n})` : "")}),
+      table(["Started", "Ended", "Lasted", "Router answered"], outRows, [0, 0, 1, 0])] : []),
+    ...(slow.length ? [el("h2", {textContent: `Slowest speed tests (of ${mine.length})`}),
+      table(["Time", "Down Mbps", "Up Mbps", "Ping ms", "Server", "Ookla result"], slow, [0, 1, 1, 1, 0, 0])] : []),
+    p("foot", "Measured by pingdiary on one computer: every minute it pings the router and two public servers (1.1.1.1, 8.8.8.8); " +
+      "a minute counts as down when neither server answered. Speed tests by Ookla, run only while the computer was idle. " +
+      `Report made ${dt(Date.now() / 1000)}.`));
+  document.title = `Internet report ${inputDate(v.x0)} to ${inputDate(v.x1 - 1)}`;
+}
+
+function table(head, rows, numeric) {
+  const t = el("table");
+  t.append(el("thead", {}, el("tr", {}, ...head.map((h, i) => el("th", {className: numeric[i] ? "n" : "", textContent: h})))));
+  const tb = el("tbody");
+  for (const r of rows) tb.append(el("tr", {}, ...r.map((c, i) => c instanceof Node ? el("td", {}, c) : el("td", {className: numeric[i] ? "n" : "", textContent: c}))));
+  t.append(tb); return t;
+}
+function renderTests(v) {
+  const all = [...v.tests].reverse(), shown = state.allTests ? all : all.slice(0, 8);
+  const r = shown.map(t => {
+    const k = el("span", {className: "key"}); k.style.background = connColor(t.conn);
+    const link = t.result_url && /^https:\/\/www\.speedtest\.net\//.test(t.result_url)
+      ? el("a", {href: t.result_url, target: "_blank", rel: "noopener noreferrer", textContent: "Ookla ↗"}) : "";
+    const busy = Math.max(t.loaded_ping_down_ms || 0, t.loaded_ping_up_ms || 0);
+    return [dt(t.ts), el("span", {}, k, t.conn), fmt(t.down_mbps), fmt(t.up_mbps), fmtMs(t.ping_ms), busy ? fmt(busy) : "–",
+      ok(t.rssi_dbm) ? String(t.rssi_dbm) : "–", t.server_name || "", link];
+  });
+  const more = all.length > shown.length ? [el("button", {className: "linkbtn", textContent: `Show all ${all.length}`, onclick: () => { state.allTests = true; renderTests(v); }})] : [];
+  $("t-tests").replaceChildren(...(r.length ? [el("div", {className: "tablewrap", style: "border:0;margin:0;max-height:520px"},
+    table(["Time", "Connection", "Down Mbps", "Up Mbps", "Ping ms", "Busy ping ms", "Signal dBm", "Server", "Result"], r, [0, 0, 1, 1, 1, 1, 1, 0, 0])), ...more]
+    : [el("p", {className: "muted", textContent: "No speed tests in this period."})]));
+}
+
+// ---------- render ----------
+function render() {
+  const M = model();
+  const missing = state.src === "mine" && !M && mineMissing;
+  $("nodata").hidden = !missing;
+  $("content").hidden = !M;
+  if (!M) { renderTop(null); return; }
+  const v = view();
+  if (SUMMARY) return renderReport(v);
+  renderTop(v); renderNets(v);
+  renderHero(v); renderSummary(v);
+  stripChart(v); speedChart("c-down", "lg-down", v, "down_mbps"); speedChart("c-up", "lg-up", v, "up_mbps");
+  pingChart(v); lossChart(v); rssiChart(v);
+  renderInsights(v); renderHeat(v); renderTests(v);
+}
+
+// ---------- loading ----------
+// A page opened from disk may load a <script> file next to it - and load it again for fresh data.
+const loadScript = src => new Promise(done => {
+  const s = el("script", {src: `${src}?${Date.now()}`});
+  s.onload = () => { s.remove(); done(true); }; s.onerror = () => { s.remove(); done(false); };
+  document.head.append(s);
+});
+let historyAt = 0;
+async function refresh(force) {
+  if (state.src === "demo") {
+    if (!sources.demo && await loadScript("demo.js")) sources.demo = { R: PINGDIARY_DEMO.recent, Hs: PINGDIARY_DEMO.history };
+    render();
+    if (!sources.demo) $("subtitle").textContent = "Couldn't load demo.js (it should be next to this page)";
+    return;
+  }
+  if (!await loadScript("recent.js")) {
+    mineMissing = true;
+    if (!sources.mine && location.hash !== "#mine" && !SUMMARY) return setSource("demo");  // e.g. opened from the repo: show the demo
+    return render();
+  }
+  const R = window.PINGDIARY_RECENT, cur = sources.mine;
+  let Hs = cur && cur.Hs;
+  if (force || !Hs || Date.now() - historyAt > 10 * 60e3) { if (await loadScript("history.js")) { Hs = window.PINGDIARY_HISTORY; historyAt = Date.now(); } }
+  mineMissing = false;
+  if (!cur || cur.R.generated !== R.generated || cur.Hs !== Hs) { sources.mine = { R, Hs }; render(); }
+}
+function setSource(src) {
+  state.src = src; state.win = null; state.allTests = false;
+  history.replaceState(null, "", src === "demo" ? "#demo" : "#mine");
+  render(); refresh(false);
+}
+
+document.querySelectorAll(".info[data-tip]").forEach(i => setTip(i, i.dataset.tip));
+$("from").onchange = $("to").onchange = setCustomFromInputs;
+$("customoff").onclick = () => { state.win = null; render(); };
+$("refresh").onclick = () => refresh(true);
+$("trydemo").onclick = () => setSource("demo");
+$("ispbtn").onclick = () => { const v = view(); window.open(`${location.pathname}#summary/${state.src}/${v.x0}/${v.x1}/${state.net}`, "_blank"); };
+let resizeTimer;
+new ResizeObserver(() => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => {
+  for (const [id, u] of Object.entries(charts)) { const w = $(id).clientWidth; if (w && Math.abs(w - u.width) > 2) u.setSize({width: w, height: u.height}); }
+}, 100); }).observe(document.body);
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", render);
+refresh(true);
+setInterval(() => { if (state.src === "mine") refresh(false); }, 60e3);
+</script>
+</body>
+</html>

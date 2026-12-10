@@ -1,0 +1,167 @@
+"""The logger loop. `python3 -m pingdiary run` (foreground) or `install` (background).
+
+Every minute: ping the router and the internet targets (tells Wi-Fi/LAN trouble apart from
+ISP trouble), tagged with the current connection.
+
+Speed tests only run while the user is away (see idle.py), so they never slow down what
+you're doing and your own traffic doesn't skew them. When a test is due, the logger waits
+until you're away, however long that takes; pings carry on meanwhile.
+
+Every `test_every_hours`: one speed test on whatever the Mac is connected to - or, if
+`speedtest_routers` is set, only on those networks (by router MAC). Never on an iPhone
+hotspot/USB (mobile data). The logger never changes the connection.
+Sleep shows up as a `sleep_gap` event, never as an outage.
+"""
+import signal
+import socket
+import subprocess
+import sys
+import time
+import re
+
+from pingdiary import config, dashboard, idle, speedtest
+from pingdiary.connection import snapshot, speedtest_allowed
+from pingdiary.store import Store
+
+TICK = 5           # seconds between loop iterations
+SLEEP_GAP = 120    # a tick this late means the Mac was asleep
+AWAY_CHECK = 30    # seconds between "is the user away?" checks once a test is due
+WAKE_SETTLE = 30   # seconds to wait after waking from sleep before the next ping
+HISTORY_EVERY = 3600  # seconds between rewrites of the charts page's all-time data
+
+
+def log(msg):
+    print(time.strftime("%Y-%m-%d %H:%M:%S"), msg, flush=True)
+
+
+def ping_all(snap, targets, db):
+    """Ping the router and each target 3 times, all in parallel (~3 s)."""
+    w = snap.get("wifi") or {}
+    router = w.get("gateway") if snap["kind"] in ("wifi", "iphone_hotspot") else snap["default_gateway"]
+    jobs = ([(router, "router")] if router else []) + [(t, "internet") for t in targets]
+    procs = [(t, role, subprocess.Popen(["ping", "-c", "3", "-t", "5", "-q", t],
+                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True))
+             for t, role in jobs]
+    for target, role, p in procs:
+        try:
+            out = p.communicate(timeout=10)[0]
+        except subprocess.TimeoutExpired:
+            p.kill()
+            out = ""
+        sent = re.search(r"(\d+) packets transmitted, (\d+) packets received", out)
+        rtt = re.search(r"= ([\d.]+)/([\d.]+)/([\d.]+)/", out)
+        db.ping({"ts": time.time(), "kind": snap["kind"], "iface": snap["default_interface"],
+                 "band": w.get("band"), "channel": w.get("channel"), "rssi_dbm": w.get("rssi_dbm"),
+                 "router_mac": snap["router_mac"],
+                 "target": target, "target_role": role,
+                 "sent": int(sent.group(1)) if sent else 3, "received": int(sent.group(2)) if sent else 0,
+                 "rtt_min_ms": float(rtt.group(1)) if rtt else None,
+                 "rtt_avg_ms": float(rtt.group(2)) if rtt else None,
+                 "rtt_max_ms": float(rtt.group(3)) if rtt else None})
+
+
+def speed_test(cfg, db, role):
+    """One speed test on the current connection, stored with its link details. Scheduled tests
+    keep to `speedtest_routers` when set; a manual one (`test`) runs anywhere but mobile data."""
+    snap = snapshot()  # with Wi-Fi details (~5 s)
+    if snap["kind"] == "wifi" and not (snap.get("wifi") or {}).get("band"):
+        snap = snapshot()  # reading Wi-Fi details can fail once when the Mac is very busy: try again
+    only = cfg["speedtest_routers"] if role == "scheduled" else []
+    reason = (snap["kind"] if not speedtest_allowed(snap)
+              else "not in speedtest_routers" if only and snap["router_mac"] not in only else None)
+    if reason:
+        db.event("speedtest_skipped", {"reason": reason, "role": role})
+        log(f"speed test skipped ({reason})")
+        return snap
+    w = snap.get("wifi") or {}
+    on_wifi = snap["default_interface"] == snap["wifi_device"]
+    res = speedtest.measure(snap["default_interface"], cfg["speedtest_servers"])
+    row = {"ts": time.time(), "kind": snap["kind"], "iface": snap["default_interface"],
+           "slot_role": role, "router_mac": snap["router_mac"]}
+    if on_wifi:
+        row.update({k: w.get(k) for k in ("band", "channel", "width", "rssi_dbm", "noise_dbm", "tx_rate_mbps")})
+    row.update({k: res.get(k) for k in speedtest.FIELDS})
+    db.speedtest(row)
+    log(f"speed test [{role}] {snap['kind']} {w.get('band') or ''}: {res['tester']} "
+        f"{res['down_mbps']}/{res['up_mbps']} Mbps {res['error'] or ''}")
+    return snap
+
+
+class LinkCache:
+    """Connection info for the per-minute pings without running system_profiler (~5 s) every
+    minute: the full read is reused while the interface and router stay the same, and
+    refreshed every REFRESH seconds (a manual switch between two SSIDs on one router is
+    picked up within that time)."""
+    REFRESH = 300
+
+    def __init__(self):
+        self.key, self.snap, self.at = None, None, 0
+
+    def get(self):
+        quick = snapshot(with_wifi_details=False)
+        key = (quick["kind"], quick["default_interface"], (quick.get("wifi") or {}).get("gateway_mac"))
+        if key != self.key or time.time() - self.at > self.REFRESH:
+            self.key, self.snap, self.at = key, snapshot(), time.time()
+        return self.snap
+
+    def invalidate(self):
+        self.key = None
+
+
+def run():
+    try:
+        cfg = config.load_config()
+    except config.ConfigError as e:
+        sys.exit(f"Config error: {e}")
+    db = Store()
+    socket.setdefaulttimeout(30)
+
+    def stop(signum, _frame):
+        db.event("stop", {"signal": signum})
+        log("stopped")
+        sys.exit(0)
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+
+    db.event("start", cfg)
+    log(f"started (speed test every {cfg['test_every_hours']} h when away); data in {config.DATA_DIR}")
+    links = LinkCache()
+    interval = cfg["test_every_hours"] * 3600
+    test_due = time.time() + 60  # first test a minute after start (once the user is away)
+    next_away_check = 0
+    next_ping = time.time()
+    next_history = 0
+    export_dashboard = False
+    last_tick = time.time()
+
+    while True:
+        now = time.time()
+        if now - last_tick > SLEEP_GAP:
+            db.event("sleep_gap", {"from": last_tick, "to": now, "minutes": round((now - last_tick) / 60, 1)})
+            log(f"woke after {round((now - last_tick) / 60, 1)} min")
+            next_ping = now + WAKE_SETTLE  # Wi-Fi is still reconnecting: don't log that as an outage
+        last_tick = now
+        try:
+            if now >= next_ping:
+                ping_all(links.get(), cfg["ping_targets"], db)
+                next_ping = (time.time() // 60 + 1) * 60  # the start of the next clock minute: one ping per minute, no drift
+                export_dashboard = True
+            if now >= test_due and now >= next_away_check:
+                next_away_check = now + AWAY_CHECK
+                is_away, info = idle.away(cfg["idle_minutes"], links.get()["default_interface"])
+                if is_away:
+                    log(f"away ({info}): testing")
+                    speed_test(cfg, db, "scheduled")
+                    test_due = time.time() + interval
+                    export_dashboard = True
+            if export_dashboard:  # after each ping and test: the open charts page is never > 1 min old
+                export_dashboard = False
+                history = time.time() >= next_history
+                next_history = time.time() + HISTORY_EVERY if history else next_history
+                dashboard.export(history=history)
+        except Exception as e:  # keep logging whatever happens; record the problem
+            db.event("error", {"error": repr(e)})
+            log(f"error: {e!r}")
+        last_tick = time.time()  # a long step (a speed test) is not sleep
+        time.sleep(TICK)
+

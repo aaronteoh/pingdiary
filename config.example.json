@@ -1,0 +1,8 @@
+{
+  "speedtest_servers": [
+    12345,
+    67890
+  ],
+  "test_every_hours": 2.5,
+  "speedtest_routers": []
+}

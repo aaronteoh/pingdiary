@@ -1,0 +1,29 @@
+# Personal - never commit: network names, results, notes
+CLAUDE.local.md
+.claude/settings.local.json
+
+# Config and state (real config lives in ~/.config/pingdiary; keep only the template)
+*.json
+!config.example.json
+.env
+.env.*
+
+# Measurement data and logs. Your data lives outside the repo (~/Library/Application Support/
+# pingdiary); these catch copies that land in it by accident.
+data/
+dashboard/
+recent.js
+history.js
+*.csv
+*.pdf
+*.sqlite
+*.sqlite-*
+*.db
+*.log
+*.plist
+
+# Python / macOS
+__pycache__/
+*.pyc
+.venv/
+.DS_Store
