@@ -127,7 +127,10 @@ def run():
     log(f"started (speed test every {cfg['test_every_hours']} h when away); data in {config.DATA_DIR}")
     links = LinkCache()
     interval = cfg["test_every_hours"] * 3600
-    test_due = time.time() + 60  # first test a minute after start (once the user is away)
+    last_test = db.db.execute("SELECT MAX(ts) FROM speedtests").fetchone()[0] or 0
+    # the schedule carries on across restarts; a minute after start if a test is overdue (or none yet)
+    test_due = max(time.time() + 60, last_test + interval)
+    log(f"next speed test due {time.strftime('%H:%M', time.localtime(test_due))} (once away)")
     next_away_check = 0
     next_ping = time.time()
     next_history = 0

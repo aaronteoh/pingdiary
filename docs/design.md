@@ -23,6 +23,8 @@ except an iPhone hotspot (mobile data). Other phones' hotspots can't be told fro
 `speedtest_routers` (router MACs, from `check`) limits scheduled tests to the networks listed;
 others are skipped (`speedtest_skipped`). Nothing guesses which network is "home": the most
 used one needn't be. `test` by hand runs anywhere except an iPhone hotspot.
+The schedule carries on across restarts: the next test is due `test_every_hours` after the
+last one stored, or a minute after start if that has passed (e.g. on the first install).
 A test fills the line for ~25 s and slows every device on it, so tests are spread out;
 2.5 h doesn't divide 24, so test times move through the day. Pings, not speed tests, are
 the evidence for outages and instability. The logger never changes the connection.

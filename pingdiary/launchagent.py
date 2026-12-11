@@ -7,6 +7,7 @@ The code is copied to DATA_DIR/app: macOS blocks background jobs from reading ~/
 import os
 import plistlib
 import shutil
+import sqlite3
 import subprocess
 import sys
 import time
@@ -51,8 +52,33 @@ def install():
             break
         time.sleep(0.5)
     PLIST.write_bytes(plistlib.dumps(plist))
+    started = time.time()
     code, out = launchctl("bootstrap", DOMAIN, str(PLIST))
-    print(f"Installed {PLIST}\nCode copied to {APP_DIR}\nLog: {LOG}" if code == 0 else f"launchctl failed: {out}")
+    if code != 0:
+        sys.exit(f"launchctl failed: {out}")
+    print(f"Installed {PLIST}\nCode copied to {APP_DIR}\nLog: {LOG}")
+    print("Waiting for the first ping...", end=" ", flush=True)
+    if first_ping_since(started):
+        print("logging.")
+    else:
+        lines = LOG.read_text(errors="replace").splitlines()[-10:] if LOG.exists() else []
+        sys.exit("nothing logged after 30 s. The end of the log:\n  " + "\n  ".join(lines))
+
+
+def first_ping_since(t, wait=30):
+    """Has the logger stored a ping since time t? Checks for up to `wait` seconds."""
+    from pingdiary.store import DB_PATH
+    for _ in range(wait):
+        time.sleep(1)
+        try:
+            db = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)
+            n = db.execute("SELECT COUNT(*) FROM pings WHERE ts >= ?", (t,)).fetchone()[0]
+            db.close()
+            if n:
+                return True
+        except sqlite3.Error:
+            pass  # no database yet: the logger creates it on start
+    return False
 
 
 def uninstall():
