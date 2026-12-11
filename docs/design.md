@@ -29,7 +29,9 @@ the evidence for outages and instability. The logger never changes the connectio
 
 **Away** = (no keyboard/mouse for `idle_minutes` (5) OR screen locked) AND no app holding a
 display-sleep assertion (video calls, video playback) AND the Mac's own traffic is under
-5 Mbps over 10 s (a download/upload left running). Other devices on the network can't be
+5 Mbps over 10 s (a download/upload left running) AND the 1-minute load average is no higher
+than the number of cores. Above that, programs queue for the processor and a test measures the
+busy Mac rather than the line; the user needn't be typing for that (e.g. a long build). Other devices on the network can't be
 seen; `report` flags tests whose pre-test ping was high ("line busy") and leaves them out.
 
 ## Data integrity

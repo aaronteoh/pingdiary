@@ -2,8 +2,10 @@
 
 Away = (no keyboard/mouse/trackpad input for N minutes OR screen locked)
        AND no app keeping the display awake (video calls, video playback)
-       AND the Mac is not busy transferring (a download/upload left running).
+       AND the Mac is not busy transferring (a download/upload left running)
+       AND the processor is not overloaded (a test would then measure the Mac, not the line).
 """
+import os
 import re
 import time
 
@@ -59,9 +61,12 @@ def away(idle_minutes, dev):
     idle = idle_seconds()
     locked = screen_locked()
     blockers = display_blockers()
+    load = os.getloadavg()[0]  # programs running or waiting for a core, over the last minute
     info = {"idle_s": round(idle) if idle is not None else None, "locked": locked,
-            "display_blockers": blockers, "traffic_mbps": None}
+            "display_blockers": blockers, "load": round(load, 1), "traffic_mbps": None}
     if not (locked or (idle is not None and idle >= idle_minutes * 60)) or blockers:
+        return False, info
+    if load > (os.cpu_count() or 1):  # more work than cores: programs queue, the test would too
         return False, info
     info["traffic_mbps"] = traffic_mbps(dev) if dev else None
     return (info["traffic_mbps"] or 0) <= BUSY_MBPS, info

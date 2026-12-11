@@ -82,6 +82,8 @@ to show a problem keeps coming back.
   - no keyboard or mouse for 5 minutes, or the screen is locked
   - no video or call keeping the screen awake
   - the Mac itself isn't using more than 5 Mbps
+  - the Mac isn't overloaded: no more programs waiting for the processor than it has cores
+    (the 1-minute load average from `uptime`)
 - **Speed tests:**
   - Each test fills your line for about 25 s and uses about 1 GB on fast fibre.
   - They never run on an iPhone hotspot. Another phone's hotspot looks like ordinary Wi-Fi,
