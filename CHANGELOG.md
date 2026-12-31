@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0 (not released yet)
+## 0.2.0 (2027-01-01)
 
 **Changed: speed tests are now opt-in.** Scheduled tests run only on networks listed in
 `speedtest_routers`. An empty or missing list used to mean "any network"; it now means ping

@@ -26,8 +26,10 @@ It's private and simple:
 
 ## Try it
 
-See the page with made-up data first: open `pingdiary/web/index.html` from this folder in
-your browser.
+See the page with made-up data first: the
+[demo page](https://aaronteoh.github.io/pingdiary/), or an
+[example report for an ISP](https://aaronteoh.github.io/pingdiary/#summary/demo/1782907200/1785499200/02:00:5e:00:00:01).
+You can also open `pingdiary/web/index.html` from this folder in your browser.
 
 To measure your own connection, you need:
 - a Mac
@@ -52,6 +54,24 @@ brew tap teamookla/speedtest && brew install speedtest && speedtest
 ```
 
 ![The commands, with demo data](docs/images/cli.gif)
+
+## Speed tests on your networks
+
+The logger pings on every network. It runs scheduled speed tests only on the networks you
+list, and you can list as many as you like (home, office, a hotel). To add one:
+
+1. Connect the Mac to that network and run `python3 -m pingdiary check`. Copy the router
+   address it shows after `router`.
+2. Add it to `speedtest_routers` in `~/.config/pingdiary/config.json` (create the file if
+   it isn't there). Keep the ones already listed, separated by commas. These two addresses
+   are examples:
+
+   ```json
+   {
+     "speedtest_routers": ["02:00:5e:00:00:01", "02:00:5e:00:00:02"]
+   }
+   ```
+3. Run `python3 -m pingdiary install` again, so the logger reads the new list.
 
 ## Commands
 
