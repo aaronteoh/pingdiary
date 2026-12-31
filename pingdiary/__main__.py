@@ -19,8 +19,7 @@ from pingdiary.store import DB_PATH, Store
 
 def check():
     cfg = config.load_config()
-    print(f"Config:  {config.CONFIG_PATH}" + ("" if config.CONFIG_PATH.exists() else " (none, using defaults)")
-)
+    print(f"Config:  {config.CONFIG_PATH}" + ("" if config.CONFIG_PATH.exists() else " (none, using defaults)"))
 
     snap = connection.snapshot()
     w = snap.get("wifi") or {}
