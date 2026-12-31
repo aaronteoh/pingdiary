@@ -9,7 +9,11 @@
 
 ## Schedule
 **Pings:** once a minute, 3 packets each to the router and to 1.1.1.1 and 8.8.8.8.
-Router OK + internet lost = ISP problem; router lost = Wi-Fi/LAN problem. A minute is "down"
+Router OK + internet lost = probably beyond the local link (provider, the router's own
+connection, VPN or ping filtering); router lost = Wi-Fi/LAN problem. Each round covers about
+2 s of the minute, so short drops can be missed. Pinging every 10 s was considered and not
+done: six times the wake-ups and rows (about 3 MB a day instead of 0.5 MB, over 1 GB a year)
+for charts that are by the minute. A minute is "down"
 only when both internet targets lost every packet; its packet loss is the better target's, so
 trouble at Cloudflare or Google alone doesn't show as trouble on your line.
 
@@ -78,7 +82,7 @@ seen; `report` flags tests whose pre-test ping was high ("line busy") and leaves
   text, never as HTML.
 - ISP summary (`#summary/<source>/<from>/<to>/<network>` on the same page, opened in a new tab):
   only facts for the chosen period, printable (light colours, A4).
-  - Outages are listed with "router answered", which places the break beyond the home.
+  - Outages are listed with "router answered", which suggests (not proves) a break beyond the home.
   - Two pattern tables: time of day (3-hour slots) and day of the week. Each shows minutes down,
     packet loss, ping beyond the router (internet minus router: the provider's part, Wi-Fi
     excluded) and typical speed test result.

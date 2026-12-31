@@ -35,3 +35,12 @@ class Wording(unittest.TestCase):
         self.assertEqual(note(("ookla", "scheduled"), ("networkQuality", "manual"), ("ookla", "scheduled")),
                          "Speed tests by Ookla and Apple networkQuality: 2 run while the computer was idle, 1 run by hand.")
         self.assertEqual(note(), "No speed tests in this period.")
+
+
+class ShortDrops(unittest.TestCase):
+    def test_no_claim_to_see_every_drop(self):
+        root = PAGE.parents[2]
+        readme = (root / "README.md").read_text()
+        self.assertNotIn("you see every drop", readme)
+        self.assertIn("can be missed", readme)
+        self.assertIn("can be missed", PAGE.read_text())  # said in the ISP report too

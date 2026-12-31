@@ -945,7 +945,7 @@ function renderReport(v) {
     ...(slow.length ? [el("h2", {textContent: `Slowest speed tests (of ${mine.length})`}),
       table(["Time", "Down Mbps", "Up Mbps", "Ping ms", "Server", "Ookla result"], slow, [0, 1, 1, 1, 0, 0])] : []),
     p("foot", "Measured by pingdiary on one computer: every minute it pings the router and two public servers (1.1.1.1, 8.8.8.8); " +
-      "a minute counts as down when neither server answered. " + testerNote(tests) + " " +
+      "a minute counts as down when neither server answered, so a drop shorter than a minute can be missed. " + testerNote(tests) + " " +
       `Report made ${dt(Date.now() / 1000)}.`));
   document.title = `Internet report ${inputDate(v.x0)} to ${inputDate(v.x1 - 1)}`;
 }

@@ -6,10 +6,10 @@ internet dropped, how fast it really is, and whether the problem is your Wi-Fi o
 
 ![The charts page, with demo data](docs/images/dashboard.png)
 
-- **Outages:** pings your router and the internet every minute, so you see every drop and
-  how long it lasted.
-- **Wi-Fi or ISP?** If the router answers but the internet doesn't, the problem is your ISP,
-  not your Wi-Fi.
+- **Outages:** pings your router and the internet once a minute, so you see when the internet
+  was down and for roughly how long. A drop shorter than a minute can be missed.
+- **Wi-Fi or ISP?** If the router answers but the internet doesn't, the trouble is probably
+  beyond your Wi-Fi: your provider, the router's own connection, a VPN or ping filtering.
 - **Real speeds:** runs a speed test every few hours, but only while you're away from the
   Mac, so it never slows you down.
 - **Evidence for your ISP:** a short report for any dates you pick, ready to save as PDF.
