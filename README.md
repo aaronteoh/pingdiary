@@ -37,7 +37,7 @@ To measure your own connection, you need:
 There's nothing else to install: no `pip`, no virtual environment.
 
 ```bash
-git clone https://github.com/aaronteoh/pingdiary.git && cd pingdiary    # or download the ZIP and open Terminal in that folder
+curl -fsSL https://github.com/aaronteoh/pingdiary/archive/refs/tags/v0.2.0.tar.gz | tar xz && cd pingdiary-0.2.0
 python3 -m pingdiary check       # what am I connected to? is everything set up?
 python3 -m pingdiary install     # start logging (pings only) in the background, from login on
 python3 -m pingdiary dashboard   # open the charts page (bookmark it: it updates every minute)

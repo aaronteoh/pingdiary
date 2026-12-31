@@ -13,12 +13,13 @@ import sys
 import time
 from pathlib import Path
 
-from pingdiary import config, connection, daemon, dashboard, launchagent, speedtest
+from pingdiary import __version__, config, connection, daemon, dashboard, launchagent, speedtest
 from pingdiary.store import DB_PATH, Store
 
 
 def check():
     cfg = config.load_config()
+    print(f"Version: {__version__}")
     print(f"Config:  {config.CONFIG_PATH}" + ("" if config.CONFIG_PATH.exists() else " (none, using defaults)"))
 
     snap = connection.snapshot()

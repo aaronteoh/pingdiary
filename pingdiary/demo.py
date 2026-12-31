@@ -3,7 +3,8 @@
     python3 -m pingdiary.demo
 
 All made up: about 11 weeks of a home connection on 5 GHz Wi-Fi (a week on 2.4 GHz in the
-middle), slower evenings, a few outages, the Mac asleep most nights, one afternoon a week at a cafe. The provider is "Example
+middle), slower evenings, a few outages and one spell of
+failed name lookups, the Mac asleep most nights, one afternoon a week at a cafe on a VPN. The provider is "Example
 ISP" and the addresses are from the documentation range 203.0.113.0/24. It goes through a
 throwaway database and the same export as real data, so the demo always matches the format.
 Times are UTC: the page shows them in the viewer's time zone.
@@ -58,12 +59,16 @@ def simulate(db, rnd):
         if rnd.random() < 0.004:
             inet += rnd.uniform(40, 160)  # a spike
         lost = 1 if rnd.random() < (0.012 if busy else 0.003) else 0
+        vpn = int(cafe)  # the cafe afternoons go through a VPN
+        dns_ok = not (day == 66 and hod >= 20 and hod < 20.3) and not t < down_until
+        pings.append((t + 2, kind, band, 36 if not on24 else 6, rssi, "02:00:5e:00:00:02" if cafe else "02:00:5e:00:00:01",
+                      "dns", "dns", 1, int(dns_ok), None, 12.0 if dns_ok else None, None, vpn))
         for target, role in [("192.0.2.1", "router"), ("1.1.1.1", "internet"), ("8.8.8.8", "internet")]:
             down = t < down_until and role == "internet"
             recv = 0 if down else 3 - (lost if role == "internet" else 0)
             rtt = None if recv == 0 else round((router if role == "router" else inet) * rnd.uniform(0.9, 1.1), 2)
             mac = "02:00:5e:00:00:02" if cafe else "02:00:5e:00:00:01"
-            pings.append((t + rnd.uniform(0, 3), kind, band, 36 if not on24 else 6, rssi, mac, target, role, 3, recv, rtt, rtt, rtt))
+            pings.append((t + rnd.uniform(0, 3), kind, band, 36 if not on24 else 6, rssi, mac, target, role, 3, recv, rtt, rtt, rtt, vpn))
         if (t >= next_test and not busy or t >= next_test + 4 * 3600) and not cafe:  # tests wait while you're at the Mac
             slow = 0.75 if busy else 1
             down_mbps = rnd.gauss(70, 10) if on24 else rnd.gauss(470, 35) * slow
@@ -81,8 +86,8 @@ def simulate(db, rnd):
                           "bytes_total": int((down_mbps + up_mbps) * 1e6 / 8 * 12), "duration_s": 25})
             next_test = t + 2.5 * 3600
         t += 60
-    cols = "ts, kind, band, channel, rssi_dbm, router_mac, target, target_role, sent, received, rtt_min_ms, rtt_avg_ms, rtt_max_ms"
-    db.db.executemany(f"INSERT INTO pings ({cols}) VALUES ({', '.join('?' * 13)})", pings)
+    cols = "ts, kind, band, channel, rssi_dbm, router_mac, target, target_role, sent, received, rtt_min_ms, rtt_avg_ms, rtt_max_ms, vpn"
+    db.db.executemany(f"INSERT INTO pings ({cols}) VALUES ({', '.join('?' * 14)})", pings)
     for row in tests:
         db.db.execute(f"INSERT INTO speedtests ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", list(row.values()))
     db.db.executemany("INSERT INTO events (ts, type, detail) VALUES (?, ?, ?)",
