@@ -322,25 +322,39 @@ function fromMinutes(t, rs) {
            p95: pct(ping, 0.95), router: median(rs.map(r => r.router).filter(ok)), rssi: median(rs.map(r => r.rssi).filter(ok)),
            conn: mode(rs.map(r => r.conn)), net: mode(rs.map(r => r.net)) };
 }
-// Days from hours: the same, with medians taken over the day's hours.
+// Days from hours (and one hour from its per-network records): the same, with medians taken
+// over the records, each weighted by its measured minutes.
+function weighted(rs, k, p = 0.5) {
+  const a = rs.filter(r => ok(r[k])).sort((x, y) => x[k] - y[k]), total = sum(a.map(r => r.measured));
+  let seen = 0;
+  for (let i = 0; i < a.length; i++) {
+    seen += a[i].measured;
+    if (seen > p * total) return a[i][k];
+    if (seen === p * total && i + 1 < a.length) return (a[i][k] + a[i+1][k]) / 2;
+  }
+  return null;
+}
+function heaviest(rs, k) {  // the value with the most measured minutes
+  const n = new Map(); for (const r of rs) n.set(r[k], (n.get(r[k]) || 0) + r.measured);
+  return [...n].reduce((a, b) => b[1] > a[1] ? b : a)[0];
+}
 function fromHours(t, rs) {
   const m = sum(rs.map(r => r.measured));
   return { t, measured: m, down: sum(rs.map(r => r.down)), loss: sum(rs.map(r => r.loss * r.measured)) / m,
-           ping: median(rs.map(r => r.ping).filter(ok)), p95: median(rs.map(r => r.p95).filter(ok)),
-           router: median(rs.map(r => r.router).filter(ok)), rssi: median(rs.map(r => r.rssi).filter(ok)), conn: mode(rs.map(r => r.conn)),
-           net: mode(rs.map(r => r.net)) };
+           ping: weighted(rs, "ping"), p95: weighted(rs, "p95"), router: weighted(rs, "router"), rssi: weighted(rs, "rssi"),
+           conn: heaviest(rs, "conn"), net: heaviest(rs, "net") };
 }
-function group(recs, s, make) {
+function group(recs, s, make, by = () => "") {
   const g = new Map();
-  for (const r of recs) { const k = floorTo(r.t, s); let a = g.get(k); if (!a) g.set(k, a = []); a.push(r); }
-  return [...g].map(([t, rs]) => make(t, rs));
+  for (const r of recs) { const t = floorTo(r.t, s), k = t + "|" + by(r); let a = g.get(k); if (!a) g.set(k, a = [t, []]); a[1].push(r); }
+  return [...g.values()].map(([t, rs]) => make(t, rs));
 }
 const rows = (cols, names) => cols.t.map((_, i) => Object.fromEntries(Object.keys(cols).map(k => [k, k === "conn" ? names[cols[k][i]] : cols[k][i]])));
 function runs(mins) {  // outages: consecutive "down" minutes -> [start, minutes, network, minutes the router answered]
   const out = []; let run = null;
   for (const r of mins) {
     if (!r.down) { run = null; continue; }
-    if (!(run && r.t - (run[0] + 60 * run[1]) <= 60)) out.push(run = [r.t, 0, r.net, 0]);
+    if (!(run && run[2] === r.net && r.t - (run[0] + 60 * run[1]) <= 60)) out.push(run = [r.t, 0, r.net, 0]);
     run[1]++; run[3] += r.router != null ? 1 : 0;
   }
   return out;
@@ -349,7 +363,7 @@ function buildModel(R, Hs) {
   const minutes = rows(R.minutes, R.conns).map(r => Object.assign(r, { measured: 1, p95: null }));
   let hours = Hs ? rows(Hs.hours, Hs.conns) : [];
   const after = hours.length ? hours[hours.length - 1].t + H : -Infinity;  // hours history.js doesn't have yet
-  hours = hours.concat(group(minutes.filter(r => r.t >= after), H, fromMinutes));
+  hours = hours.concat(group(minutes.filter(r => r.t >= after), H, fromMinutes, r => r.net));
   const old = x => x < R.since;
   const nets = [...new Set(hours.map(h => h.net).filter(ok))];  // networks (router MACs), in the order first seen
   return {
@@ -384,7 +398,7 @@ function view() {
   const inView = r => r.t >= g0 && r.t < x1;
   const src = step === "minute" || step === "15min" ? M.minutes.filter(inView) : M.hours.filter(inView);
   const own = src.filter(r => mine(r.net));
-  const recs = step === "minute" || step === "hour" ? own : group(own, s, step === "15min" ? fromMinutes : fromHours);
+  const recs = step === "minute" ? own : group(own, s, step === "15min" ? fromMinutes : fromHours);
   const byT = new Map(recs.map(r => [r.t, r]));
   const xs = [], bs = [];
   for (let t = g0; t < x1; t = nextStep(t, s)) { xs.push(t); bs.push(byT.get(t) || null); }
@@ -405,7 +419,7 @@ function view() {
   const allTests = M.tests.filter(t => mine(t.net));
   const tests = allTests.filter(t => t.ts >= x0 && t.ts <= x1 && !t.error && t.down_mbps != null);
   const outages = M.outages.filter(o => mine(o[2]) && o[0] + 60 * o[1] >= x0 && o[0] <= x1);
-  const hours = M.hours.filter(h => mine(h.net));
+  const hours = group(M.hours.filter(h => mine(h.net)), H, fromHours);  // one record per hour again
   return { M, x0, x1, span, step, s, xs, col, asleep, elsewhere, tests, allTests, hours, outages, allowed, oneNet };
 }
 

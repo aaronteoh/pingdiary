@@ -82,14 +82,15 @@ def _columns(records, names):
 
 
 def hours(mins, tz):
-    """Group minute records into local clock hours: measured and down minutes (total), loss
-    (average), ping and router (median), ping p95, signal (median), connection and network (most common)."""
+    """Group minute records into local clock hours, one record per network, so an hour split between
+    home and a cafe never credits one with the other's outage. Measured and down minutes (total),
+    loss (average), ping and router (median), ping p95, signal (median), connection (most common)."""
     groups = {}
     for r in mins:
-        groups.setdefault((r[0] + tz) // 3600 * 3600 - tz, []).append(r)
+        groups.setdefault(((r[0] + tz) // 3600 * 3600 - tz, r[7]), []).append(r)
     out = []
-    for t in sorted(groups):
-        g = groups[t]
+    for key in sorted(groups, key=lambda k: (k[0], groups[k][0][0])):  # by hour, then first seen
+        t, g = key[0], groups[key]
         ping = sorted(r[3] for r in g if r[3] is not None)
         router = [r[4] for r in g if r[4] is not None]
         rssi = [r[5] for r in g if r[5] is not None]
@@ -98,7 +99,7 @@ def hours(mins, tz):
                     ping[min(len(ping) - 1, int(0.95 * len(ping)))] if ping else None,
                     round(statistics.median(router), 1) if router else None,
                     round(statistics.median(rssi)) if rssi else None,
-                    statistics.mode(r[6] for r in g), statistics.mode(r[7] for r in g)))
+                    statistics.mode(r[6] for r in g), key[1]))
     return out
 
 
@@ -110,7 +111,8 @@ def outages(mins):
         if not r[1]:
             run = None
             continue
-        if not (run and r[0] - (run[0] + 60 * run[1]) <= 60):  # one missing minute doesn't split a run
+        # one missing minute doesn't split a run; a change of network does
+        if not (run and run[2] == r[7] and r[0] - (run[0] + 60 * run[1]) <= 60):
             run = [r[0], 0, r[7], 0]
             out.append(run)
         run[1] += 1
@@ -160,7 +162,7 @@ def build_history(db_path=DB_PATH, now=None):
     try:
         mins = minutes(db)
         hrs = hours(mins, time.localtime(now).tm_gmtoff)
-        if hrs and hrs[-1][0] + 3600 > now:  # this hour isn't over: the page builds it from minutes
+        while hrs and hrs[-1][0] + 3600 > now:  # this hour isn't over: the page builds it from minutes
             hrs.pop()
         return {"generated": now, "conns": CONNS,
                 "hours": _columns(hrs, ["t", "measured", "down", "loss", "ping", "p95", "router", "rssi", "conn", "net"]),
