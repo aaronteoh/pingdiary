@@ -31,7 +31,7 @@ CONNS = ["Wi-Fi 5 GHz", "Wi-Fi 2.4 GHz", "Ethernet", "Wi-Fi 6 GHz", "iPhone hots
 TEST_COLS = ["ts", "kind", "band", "channel", "width", "rssi_dbm", "noise_dbm", "tx_rate_mbps",
              "router_mac", "tester", "server_name", "isp", "public_ip", "down_mbps", "up_mbps",
              "ping_ms", "jitter_ms", "loaded_ping_down_ms", "loaded_ping_up_ms", "packet_loss",
-             "bytes_total", "result_url", "error"]
+             "bytes_total", "result_url", "error", "slot_role"]
 
 
 def connection_name(kind, band):
@@ -105,7 +105,7 @@ def hours(mins, tz):
 
 def outages(mins):
     """Runs of consecutive "down" minutes: [[start, minutes, network, minutes the router answered], ...].
-    The router answering while the internet didn't puts the break beyond the home network."""
+    The router answering while the internet didn't suggests trouble beyond the local link."""
     out, run = [], None
     for r in mins:
         if not r[1]:

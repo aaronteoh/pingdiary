@@ -229,7 +229,7 @@ td.n, th.n { text-align: right; }
       </div>
 
       <div class="card">
-        <div class="cardhead"><h2>Ping<span class="info" tabindex="0" data-tip="How long a message takes to reach Cloudflare (1.1.1.1) and Google (8.8.8.8) and come back; both answer from a data centre near you. Under 20 ms is excellent, over 100 ms feels sluggish. The grey line is your own router: if only the purple line rises, the delay is beyond your home."></span></h2><span class="unit">ms · lower is better</span></div>
+        <div class="cardhead"><h2>Ping<span class="info" tabindex="0" data-tip="How long a message takes to reach Cloudflare (1.1.1.1) and Google (8.8.8.8) and come back; both answer from a data centre near you. Under 20 ms is excellent, over 100 ms feels sluggish. The grey line is your own router: if only the purple line rises, the delay is probably beyond your router."></span></h2><span class="unit">ms · lower is better</span></div>
         <div class="legend" id="lg-ping"></div>
         <div class="chart" id="c-ping"></div>
         <details><summary>Show as a table</summary><div class="tablewrap" id="t-ping"></div></details>
@@ -374,6 +374,32 @@ function buildModel(R, Hs) {
   };
 }
 function model() { const s = sources[state.src]; if (!s) return null; if (!s.M) s.M = buildModel(s.R, s.Hs); return s.M; }
+
+// ---------- claims: evidence, not proof ----------
+function outageFact(outages) {
+  const n = outages.length, down = sum(outages.map(o => o[1]));
+  const routerOk = outages.filter(o => o[3] != null && o[3] >= o[1]).length;
+  return `The internet was down ${plural(n, "time")}, ${dur(down)} in total, the longest ${dur(Math.max(...outages.map(o => o[1])))}.` +
+    (routerOk ? ` During ${routerOk === n ? (n === 1 ? "it" : "all of them") : `${routerOk} of them`}, the router still answered. ` +
+      "That suggests trouble beyond the local link, though the router's own connection, a VPN or ping filtering can look the same." : "");
+}
+// Public address changes, counted only between tests on the same network: another network has another address anyway.
+function ipChanges(tests, x0, x1) {
+  const last = new Map(); let n = 0;
+  for (const t of tests) {
+    if (!t.public_ip || !t.net || t.ts > x1) continue;
+    if (last.has(t.net) && last.get(t.net) !== t.public_ip && t.ts >= x0) n++;
+    last.set(t.net, t.public_ip);
+  }
+  return n;
+}
+function testerNote(tests) {
+  if (!tests.length) return "No speed tests in this period.";
+  const names = [...new Set(tests.map(t => t.tester === "ookla" ? "Ookla" : "Apple networkQuality"))].join(" and ");
+  const manual = tests.filter(t => t.slot_role === "manual").length, auto = tests.length - manual;
+  return `Speed tests by ${names}` + (!manual ? ", run while the computer was idle." : !auto ? ", run by hand." :
+    `: ${auto} run while the computer was idle, ${manual} run by hand.`);
+}
 
 // ---------- the current view: period, detail, one bucket per step (gaps included) ----------
 function view() {
@@ -539,7 +565,7 @@ function renderSummary(v) {
   const items = [], add = (level, text) => items.push(el("li", {}, statusDot(level), el("span", {textContent: text})));
   const measured = sum(v.col("measured")), down = sum(v.col("down")), up = measured ? 100 * (1 - down / measured) : null;
   if (v.outages.length && up < 99.9) add(up >= 99 ? "warning" : "critical",
-    `Your internet went down ${plural(v.outages.length, "time")}, ${dur(down)} in total. Worth raising with your ISP: the speed tests below are your evidence.`);
+    `Your internet went down ${plural(v.outages.length, "time")}, ${dur(down)} in total. Worth raising with your ISP, with the report as supporting evidence.`);
   else if (measured) add("good", v.outages.length ? `The internet went down ${plural(v.outages.length, "time")} (${dur(down)} in total), still up ${fmt(up, 2)}% of the measured time.` : "Your internet stayed up the whole time it was measured.");
 
   const cur = currentConn(v), med = c => median(v.tests.filter(t => t.conn === c).map(t => t.down_mbps));
@@ -565,10 +591,8 @@ function renderSummary(v) {
 
   const rssi = median(v.col("rssi").filter(ok));
   if (rssi != null && rssi < -70) add("warning", `The Wi-Fi signal is weak (typically ${rssi} dBm). Moving closer to the router, or the router somewhere more central, should help.`);
-  // the ISP's public address for this home changed = the connection was dropped and re-made
-  let changes = 0, prev = null;
-  for (const t of v.allTests) { if (!t.public_ip || t.ts > v.x1) continue; if (prev && t.public_ip !== prev && t.ts >= v.x0) changes++; prev = t.public_ip; }
-  if (changes) add("info", `Your public internet address changed ${plural(changes, "time")}: each change usually means your ISP dropped and re-made the connection, a short outage your devices may not show.`);
+  const changes = ipChanges(v.allTests, v.x0, v.x1);
+  if (changes) add("info", `Your public internet address changed ${plural(changes, "time")} (compared within each network). Providers change addresses for several reasons.`);
   const asleep = sum(v.asleep), away = sum(v.elsewhere), total = (v.x1 - v.x0) / 60;
   const why = [asleep > total * 0.2 && `the Mac slept ${fmt(100 * asleep / total)}% of it`, away > total * 0.1 && `it was on other networks ${fmt(100 * away / total)}% of it`].filter(Boolean);
   if (measured && measured < total * 0.5) add("info", `Only ${fmt(100 * measured / total)}% of this period was measured${v.oneNet ? " on this network" : ""}` +
@@ -790,7 +814,7 @@ function renderInsights(v) {
         el("span", {}, el("span", {className: "sw", style: `background:${css("--s7")}`}), "Router ↔ internet (ISP)")),
       el("p", {className: "sub", textContent: inet < 20 ? `${fmtMs(inet)} ms in total is excellent: neither your Wi-Fi nor your ISP slows things down.` :
         home > beyond ? "Most of the delay is inside your home: the Wi-Fi, not your ISP. Moving closer to the router or using 5 GHz or Ethernet helps more than a new plan." :
-        "Most of the delay is beyond your router, in your ISP's network. Your Wi-Fi isn't the bottleneck."}));
+        "Most of the delay is beyond your router, probably in your provider's network or further out."}));
   }
   $("insights").replaceChildren(...cards);
 }
@@ -826,7 +850,7 @@ function renderHeat(v) {
   });
   $("heat").replaceChildren(...kids);
   const days_ = Math.round((v.x1 - x0) / D);
-  setTip($("heatinfo"), `Each square is one hour of the week, over the last ${days_ <= 1 ? "day" : days_ + " days"}${v.span < 28 * D ? " (at least 4 weeks when there's data)" : ""}. Darker red is worse. A dark band in the evenings usually means your ISP's network is congested when everyone is online.`);
+  setTip($("heatinfo"), `Each square is one hour of the week, over the last ${days_ <= 1 ? "day" : days_ + " days"}${v.span < 28 * D ? " (at least 4 weeks when there's data)" : ""}. Darker red is worse. A dark band in the evenings can mean a busy provider network, or heavy use at home.`);
   const bar = el("span", {className: "bar"}); bar.style.background = `linear-gradient(90deg, ${color(lo)}, ${color(hi)})`;
   $("heatramp").replaceChildren(el("span", {textContent: vals.length ? fmt(lo, 1) + unit : ""}), bar, el("span", {textContent: vals.length ? fmt(hi, 1) + unit : "no data yet"}));
 }
@@ -877,20 +901,17 @@ function renderReport(v) {
   const days = Math.round((v.x1 - v.x0) / D);
 
   const facts = [];
-  if (n) {
-    const routerOk = v.outages.filter(o => o[3] != null && o[3] >= o[1]).length;
-    facts.push(`The internet was down ${plural(n, "time")}, ${dur(down)} in total, the longest ${dur(Math.max(...v.outages.map(o => o[1])))}.` +
-      (routerOk ? ` During ${routerOk === n ? (n === 1 ? "it" : "all of them") : `${routerOk} of them`}, the router still answered: the break was beyond the local network.` : ""));
-  } else if (measured) facts.push("The internet did not go down while measured.");
+  if (n) facts.push(outageFact(v.outages));
+  else if (measured) facts.push("The internet did not go down while measured.");
   const wh = worstHours(v), hh = h => new Date(2000, 0, 1, h).toLocaleTimeString(undefined, {hour: "numeric", minute: "2-digit"});
   if (wh && !wh.steady) facts.push(`Ping rises every day between ${hh(wh.from)} and ${hh(wh.to)}: up to ${fmtMs(wh.peak)} ms, against ${fmtMs(wh.typical)} ms the rest of the day.`);
-  let changes = 0, prev = null;
-  for (const t of v.allTests) { if (!t.public_ip || t.ts > v.x1) continue; if (prev && t.public_ip !== prev && t.ts >= v.x0) changes++; prev = t.public_ip; }
-  if (changes) facts.push(`The public IP address changed ${plural(changes, "time")}, each a sign the connection was dropped and re-made.`);
+  const changes = ipChanges(v.allTests, v.x0, v.x1);
+  if (changes) facts.push(`The public IP address changed ${plural(changes, "time")} on the same network.`);
+  if (!v.oneNet && v.M.nets.length > 1) facts.push("These figures combine more than one network. Pick your own network on the charts page before making the report.");
   if (lag && "CDF".includes(lag.g)) facts.push(`Under load, latency rises by ${fmt(lag.ms)} ms (grade ${lag.g}).`);
   const router = median(v.col("router").filter(ok)), rssi = median(v.col("rssi").filter(ok));
   if (router != null && router < 10 && (rssi == null || rssi >= -70))
-    facts.push(`The local network was healthy: the router typically answered in ${fmtMs(router)} ms${rssi != null ? `, Wi-Fi signal ${rssi} dBm` : ""}.`);
+    facts.push(`The local network looked healthy: the router typically answered in ${fmtMs(router)} ms${rssi != null ? `, Wi-Fi signal ${rssi} dBm` : ""}.`);
   if (measured < total * 0.95) facts.push(`The rest of the period the computer was asleep${v.oneNet ? " or on other networks" : ""}, so it isn't counted.`);
 
   const outRows = [...v.outages].reverse().slice(0, 25).map(o => [dt(o[0]), hhmm(o[0] + 60 * o[1]), dur(o[1]),
@@ -917,14 +938,14 @@ function renderReport(v) {
     patternTable(v, d => Math.floor(d.getHours() / 3), Array.from({length: 8}, (_, i) => `${String(3 * i).padStart(2, "0")}:00–${String(3 * i + 3).padStart(2, "0")}:00`)),
     el("h2", {textContent: "By day of the week"}),
     patternTable(v, d => (d.getDay() + 6) % 7, ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]),
-    p("note", "Bold: clearly worse than the other slots. Measured: hours logged in that slot over the period. Ping beyond router: the time added after the home router (the provider's part; Wi-Fi excluded). " +
+    p("note", "Bold: clearly worse than the other slots. Measured: hours logged in that slot over the period. Ping beyond router: the time added after the home router (mostly the provider's part; the Wi-Fi hop is excluded). " +
       "Download: typical speed test result (number of tests). Slots with under 3 hours of data are left blank."),
     ...(outRows.length ? [el("h2", {textContent: "Outages" + (n > outRows.length ? ` (latest ${outRows.length} of ${n})` : "")}),
       table(["Started", "Ended", "Lasted", "Router answered"], outRows, [0, 0, 1, 0])] : []),
     ...(slow.length ? [el("h2", {textContent: `Slowest speed tests (of ${mine.length})`}),
       table(["Time", "Down Mbps", "Up Mbps", "Ping ms", "Server", "Ookla result"], slow, [0, 1, 1, 1, 0, 0])] : []),
     p("foot", "Measured by pingdiary on one computer: every minute it pings the router and two public servers (1.1.1.1, 8.8.8.8); " +
-      "a minute counts as down when neither server answered. Speed tests by Ookla, run only while the computer was idle. " +
+      "a minute counts as down when neither server answered. " + testerNote(tests) + " " +
       `Report made ${dt(Date.now() / 1000)}.`));
   document.title = `Internet report ${inputDate(v.x0)} to ${inputDate(v.x1 - 1)}`;
 }
