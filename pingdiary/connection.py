@@ -65,6 +65,17 @@ def default_route():
     return (dev.group(1) if dev else None), (gw.group(1) if gw else None)
 
 
+VPN_INTERFACES = ("utun", "ipsec", "ppp", "tun", "tap")
+
+
+def on_vpn():
+    """Do pings to the internet leave through a tunnel? Asks for the route to one of the ping
+    targets: some VPNs take the traffic without becoming the default route."""
+    _, out, _ = run(["route", "-n", "get", "1.1.1.1"])
+    m = re.search(r"interface: (\S+)", out)
+    return bool(m) and m.group(1).startswith(VPN_INTERFACES)
+
+
 def router_of(dev):
     """Router IP for one interface, even when another interface has the default route."""
     code, out, _ = run(["ipconfig", "getoption", dev, "router"])
@@ -131,7 +142,8 @@ def snapshot(with_wifi_details=True):
     snap = {"time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "kind": kind,
             "default_interface": route_dev, "default_port": ports.get(route_dev),
             "default_gateway": route_gw, "ipv4": ipv4(route_dev) if route_dev else None,
-            "router_mac": mac_of(route_gw) if route_gw else None, "wifi_device": wdev, "wifi": None}
+            "router_mac": mac_of(route_gw) if route_gw else None, "wifi_device": wdev, "wifi": None,
+            "vpn": on_vpn()}
 
     if wdev and ipv4(wdev):  # Wi-Fi is joined (it may or may not carry the default route)
         w = wifi_details() if with_wifi_details else {}

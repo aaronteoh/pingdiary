@@ -10,6 +10,7 @@ internet dropped, how fast it really is, and whether the problem is your Wi-Fi o
   was down and for roughly how long. A drop shorter than a minute can be missed.
 - **Wi-Fi or ISP?** If the router answers but the internet doesn't, the trouble is probably
   beyond your Wi-Fi: your provider, the router's own connection, a VPN or ping filtering.
+- **"Connected, but no sites load":** looks a name up (DNS) once a minute too.
 - **Real speeds (opt-in):** on the networks you choose, runs a speed test every few hours
   while you're away from the Mac. It uses a lot of data: see below.
 - **Evidence for your ISP:** a short report for any dates you pick, ready to save as PDF.
@@ -99,7 +100,9 @@ to show a problem keeps coming back.
     An automatic pick can be a server that caps your speed.
   - `speedtest_routers`: the networks to run scheduled speed tests on, as the router
     addresses that `check` shows. Empty (the default) means ping only.
-- **What's logged:** pings and speed tests are tagged with the connection type, band, channel,
+- **VPNs:** minutes measured through a VPN are labelled, no scheduled speed test runs, and
+  the summary for your ISP leaves them out.
+- **What's logged:** pings, a DNS lookup of `apple.com` and speed tests are tagged with the connection type, band, channel,
   signal and the router's hardware (MAC) address. Speed tests also record your public IP and
   ISP. Wi-Fi names and location aren't logged, because macOS hides them from scripts.
 - **Several networks** (home, office, a café) show up by router address, each in its own

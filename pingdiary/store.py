@@ -1,7 +1,7 @@
 """SQLite storage. One file in DATA_DIR (outside the repo). Times are Unix seconds (UTC).
 
 Tables:
-  pings      - one row per target per minute (router, 1.1.1.1, 8.8.8.8)
+  pings      - one row per target per minute (router, 1.1.1.1, 8.8.8.8, and a DNS lookup)
   speedtests - one row per speed test, with the Wi-Fi link details at that moment
   events     - start/stop, sleep gaps, skipped tests, errors
 """
@@ -17,7 +17,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS pings (
   ts REAL NOT NULL, kind TEXT, iface TEXT, band TEXT, channel INTEGER, rssi_dbm INTEGER, router_mac TEXT,
   target TEXT, target_role TEXT, sent INTEGER, received INTEGER,
-  rtt_min_ms REAL, rtt_avg_ms REAL, rtt_max_ms REAL
+  rtt_min_ms REAL, rtt_avg_ms REAL, rtt_max_ms REAL, vpn INTEGER
 );
 CREATE INDEX IF NOT EXISTS pings_ts ON pings(ts);
 CREATE TABLE IF NOT EXISTS speedtests (
@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS speedtests (
   tester TEXT, server_id INTEGER, server_name TEXT, isp TEXT, public_ip TEXT,
   down_mbps REAL, up_mbps REAL, ping_ms REAL, jitter_ms REAL,
   loaded_ping_down_ms REAL, loaded_ping_up_ms REAL, packet_loss REAL,
-  bytes_total INTEGER, duration_s REAL, result_url TEXT, error TEXT, fallback_reason TEXT, raw TEXT
+  bytes_total INTEGER, duration_s REAL, result_url TEXT, error TEXT, fallback_reason TEXT, raw TEXT, vpn INTEGER
 );
 CREATE INDEX IF NOT EXISTS speedtests_ts ON speedtests(ts);
 CREATE TABLE IF NOT EXISTS events (ts REAL NOT NULL, type TEXT NOT NULL, detail TEXT);
@@ -39,6 +39,9 @@ class Store:
         path.parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(path)
         self.db.executescript(SCHEMA)
+        for table in ("pings", "speedtests"):  # databases from before `vpn` was recorded
+            if "vpn" not in [r[1] for r in self.db.execute(f"PRAGMA table_info({table})")]:
+                self.db.execute(f"ALTER TABLE {table} ADD COLUMN vpn INTEGER")
 
     def _insert(self, table, row):
         cols = ", ".join(row)

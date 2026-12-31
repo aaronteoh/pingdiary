@@ -1,7 +1,7 @@
 """The logger loop. `python3 -m pingdiary run` (foreground) or `install` (background).
 
 Every minute: ping the router and the internet targets (tells Wi-Fi/LAN trouble apart from
-ISP trouble), tagged with the current connection.
+trouble further out) and look one name up (DNS), tagged with the current connection.
 
 Speed tests only run while the user is away (see idle.py), so they never slow down what
 you're doing and your own traffic doesn't skew them. When a test is due, the logger waits
@@ -34,14 +34,30 @@ def log(msg):
     print(time.strftime("%Y-%m-%d %H:%M:%S"), msg, flush=True)
 
 
+DNS_NAME = "apple.com"  # any name that always exists
+
+
+def dns_result(out):
+    """(answered, milliseconds) from `dig` output."""
+    ms = re.search(r"Query time: (\d+) msec", out)
+    ok = "status: NOERROR" in out
+    return ok, float(ms.group(1)) if ok and ms else None
+
+
 def ping_all(snap, targets, db):
-    """Ping the router and each target 3 times, all in parallel (~3 s)."""
+    """Ping the router and each target 3 times, and look one name up, all in parallel (~3 s).
+    dig asks the Mac's DNS server directly, so a cached answer on the Mac can't hide a failure."""
     w = snap.get("wifi") or {}
     router = w.get("gateway") if snap["kind"] in ("wifi", "iphone_hotspot") else snap["default_gateway"]
     jobs = ([(router, "router")] if router else []) + [(t, "internet") for t in targets]
     procs = [(t, role, subprocess.Popen(["ping", "-c", "3", "-t", "5", "-q", t],
                                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True))
              for t, role in jobs]
+    dig = subprocess.Popen(["dig", "+time=2", "+tries=1", DNS_NAME], stdout=subprocess.PIPE,
+                           stderr=subprocess.DEVNULL, text=True)
+    link = {"kind": snap["kind"], "iface": snap["default_interface"], "band": w.get("band"),
+            "channel": w.get("channel"), "rssi_dbm": w.get("rssi_dbm"), "router_mac": snap["router_mac"],
+            "vpn": int(bool(snap.get("vpn")))}
     for target, role, p in procs:
         try:
             out = p.communicate(timeout=10)[0]
@@ -50,19 +66,25 @@ def ping_all(snap, targets, db):
             out = ""
         sent = re.search(r"(\d+) packets transmitted, (\d+) packets received", out)
         rtt = re.search(r"= ([\d.]+)/([\d.]+)/([\d.]+)/", out)
-        db.ping({"ts": time.time(), "kind": snap["kind"], "iface": snap["default_interface"],
-                 "band": w.get("band"), "channel": w.get("channel"), "rssi_dbm": w.get("rssi_dbm"),
-                 "router_mac": snap["router_mac"],
+        db.ping({"ts": time.time(), **link,
                  "target": target, "target_role": role,
                  "sent": int(sent.group(1)) if sent else 3, "received": int(sent.group(2)) if sent else 0,
                  "rtt_min_ms": float(rtt.group(1)) if rtt else None,
                  "rtt_avg_ms": float(rtt.group(2)) if rtt else None,
                  "rtt_max_ms": float(rtt.group(3)) if rtt else None})
+    try:
+        out = dig.communicate(timeout=10)[0]
+    except subprocess.TimeoutExpired:
+        dig.kill()
+        out = ""
+    answered, ms = dns_result(out)
+    db.ping({"ts": time.time(), **link, "target": "dns", "target_role": "dns",
+             "sent": 1, "received": int(answered), "rtt_avg_ms": ms})
 
 
 def scheduled_ok(cfg, snap):
     """May a scheduled speed test run here? Only on a network the user listed: ping-only is the default."""
-    return speedtest_allowed(snap) and snap["router_mac"] in cfg["speedtest_routers"]
+    return speedtest_allowed(snap) and not snap.get("vpn") and snap["router_mac"] in cfg["speedtest_routers"]
 
 
 def speed_test(cfg, db, role):
@@ -72,6 +94,7 @@ def speed_test(cfg, db, role):
     if snap["kind"] == "wifi" and not (snap.get("wifi") or {}).get("band"):
         snap = snapshot()  # reading Wi-Fi details can fail once when the Mac is very busy: try again
     reason = ("mobile data or offline" if not speedtest_allowed(snap)
+              else "on a VPN" if role == "scheduled" and snap.get("vpn")
               else "not in speedtest_routers" if role == "scheduled" and not scheduled_ok(cfg, snap) else None)
     if reason:
         db.event("speedtest_skipped", {"reason": reason, "role": role})
@@ -81,7 +104,7 @@ def speed_test(cfg, db, role):
     on_wifi = snap["default_interface"] == snap["wifi_device"]
     res = speedtest.measure(snap["default_interface"], cfg["speedtest_servers"])
     row = {"ts": time.time(), "kind": snap["kind"], "iface": snap["default_interface"],
-           "slot_role": role, "router_mac": snap["router_mac"]}
+           "slot_role": role, "router_mac": snap["router_mac"], "vpn": int(bool(snap.get("vpn")))}
     if on_wifi:
         row.update({k: w.get(k) for k in ("band", "channel", "width", "rssi_dbm", "noise_dbm", "tx_rate_mbps")})
     row.update({k: res.get(k) for k in speedtest.FIELDS})
@@ -103,7 +126,7 @@ class LinkCache:
 
     def get(self):
         quick = snapshot(with_wifi_details=False)
-        key = (quick["kind"], quick["default_interface"], (quick.get("wifi") or {}).get("gateway_mac"))
+        key = (quick["kind"], quick["default_interface"], (quick.get("wifi") or {}).get("gateway_mac"), quick["vpn"])
         if key != self.key or time.time() - self.at > self.REFRESH:
             self.key, self.snap, self.at = key, snapshot(), time.time()
         return self.snap

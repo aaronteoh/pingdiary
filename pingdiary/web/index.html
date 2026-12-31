@@ -277,7 +277,7 @@ const NET_COLORS = ["--s7", "--s5", "--s3", "--s4", "--s6", "--s2", "--s1", "--s
 const CONN_ORDER = ["Wi-Fi 5 GHz", "Wi-Fi 2.4 GHz", "Ethernet", "Wi-Fi 6 GHz", "iPhone hotspot", "iPhone USB", "Wi-Fi", "Other"];
 const SUMMARY = location.hash.startsWith("#summary/") ? location.hash.split("/") : null;
 const state = { src: SUMMARY ? SUMMARY[1] : location.hash === "#demo" ? "demo" : "mine", range: "7d", step: "auto", win: null, heat: "ping", allTests: false, net: "all" };
-if (SUMMARY) { state.win = [+SUMMARY[2], +SUMMARY[3]]; state.net = SUMMARY[4]; }
+if (SUMMARY) { state.win = [+SUMMARY[2], +SUMMARY[3]]; state.net = SUMMARY[4]; state.noVpn = true; }
 const sources = { mine: null, demo: null };  // {R: recent, Hs: history, M: model built from them}
 let mineMissing = false;
 const charts = {};
@@ -320,7 +320,8 @@ function fromMinutes(t, rs) {
   const ping = rs.map(r => r.ping).filter(ok);
   return { t, measured: rs.length, down: sum(rs.map(r => r.down)), loss: mean(rs.map(r => r.loss)), ping: median(ping),
            p95: pct(ping, 0.95), router: median(rs.map(r => r.router).filter(ok)), rssi: median(rs.map(r => r.rssi).filter(ok)),
-           conn: mode(rs.map(r => r.conn)), net: mode(rs.map(r => r.net)) };
+           conn: mode(rs.map(r => r.conn)), net: mode(rs.map(r => r.net)),
+           vpn: sum(rs.map(r => r.vpn || 0)), dnsfail: sum(rs.map(r => r.dnsfail || 0)) };
 }
 // Days from hours (and one hour from its per-network records): the same, with medians taken
 // over the records, each weighted by its measured minutes.
@@ -342,7 +343,8 @@ function fromHours(t, rs) {
   const m = sum(rs.map(r => r.measured));
   return { t, measured: m, down: sum(rs.map(r => r.down)), loss: sum(rs.map(r => r.loss * r.measured)) / m,
            ping: weighted(rs, "ping"), p95: weighted(rs, "p95"), router: weighted(rs, "router"), rssi: weighted(rs, "rssi"),
-           conn: heaviest(rs, "conn"), net: heaviest(rs, "net") };
+           conn: heaviest(rs, "conn"), net: heaviest(rs, "net"),
+           vpn: sum(rs.map(r => r.vpn || 0)), dnsfail: sum(rs.map(r => r.dnsfail || 0)) };
 }
 function group(recs, s, make, by = () => "") {
   const g = new Map();
@@ -354,7 +356,8 @@ function runs(mins) {  // outages: consecutive "down" minutes -> [start, minutes
   const out = []; let run = null;
   for (const r of mins) {
     if (!r.down) { run = null; continue; }
-    if (!(run && run[2] === r.net && r.t - (run[0] + 60 * run[1]) <= 60)) out.push(run = [r.t, 0, r.net, 0]);
+    const vpn = r.vpn ? 1 : 0;
+    if (!(run && run[2] === r.net && run[4] === vpn && r.t - (run[0] + 60 * run[1]) <= 60)) out.push(run = [r.t, 0, r.net, 0, vpn]);
     run[1]++; run[3] += r.router != null ? 1 : 0;
   }
   return out;
@@ -363,7 +366,7 @@ function buildModel(R, Hs) {
   const minutes = rows(R.minutes, R.conns).map(r => Object.assign(r, { measured: 1, p95: null }));
   let hours = Hs ? rows(Hs.hours, Hs.conns) : [];
   const after = hours.length ? hours[hours.length - 1].t + H : -Infinity;  // hours history.js doesn't have yet
-  hours = hours.concat(group(minutes.filter(r => r.t >= after), H, fromMinutes, r => r.net));
+  hours = hours.concat(group(minutes.filter(r => r.t >= after), H, fromMinutes, r => r.net + (r.vpn ? "vpn" : "")));
   const old = x => x < R.since;
   const nets = [...new Set(hours.map(h => h.net).filter(ok))];  // networks (router MACs), in the order first seen
   return {
@@ -382,6 +385,10 @@ function outageFact(outages) {
   return `The internet was down ${plural(n, "time")}, ${dur(down)} in total, the longest ${dur(Math.max(...outages.map(o => o[1])))}.` +
     (routerOk ? ` During ${routerOk === n ? (n === 1 ? "it" : "all of them") : `${routerOk} of them`}, the router still answered. ` +
       "That suggests trouble beyond the local link, though the router's own connection, a VPN or ping filtering can look the same." : "");
+}
+function dnsFact(minutes) {
+  return `For ${dur(minutes)}, the internet answered pings but a name lookup (DNS) failed, so sites may not have loaded. ` +
+    "The DNS server in use may belong to the provider, the router or an app on the computer.";
 }
 // Public address changes, counted only between tests on the same network: another network has another address anyway.
 function ipChanges(tests, x0, x1) {
@@ -423,7 +430,9 @@ function view() {
   const oneNet = state.net !== "all", mine = net => !oneNet || net == null || net === state.net;
   const inView = r => r.t >= g0 && r.t < x1;
   const src = step === "minute" || step === "15min" ? M.minutes.filter(inView) : M.hours.filter(inView);
-  const own = src.filter(r => mine(r.net));
+  const noVpn = !!state.noVpn, direct = r => !noVpn || !r.vpn;
+  const vpnLeftOut = sum(src.filter(r => mine(r.net) && !direct(r)).map(r => r.vpn));
+  const own = src.filter(r => mine(r.net) && direct(r));
   const recs = step === "minute" ? own : group(own, s, step === "15min" ? fromMinutes : fromHours);
   const byT = new Map(recs.map(r => [r.t, r]));
   const xs = [], bs = [];
@@ -441,12 +450,12 @@ function view() {
       asleep[i] += Math.max(0, Math.min(b, end) - Math.max(a, xs[i])) / 60;
     }
   }
-  const col = k => bs.map(b => b ? b[k] : (k === "measured" || k === "down" ? 0 : null));
-  const allTests = M.tests.filter(t => mine(t.net));
+  const col = k => bs.map(b => b ? b[k] : (["measured", "down", "vpn", "dnsfail"].includes(k) ? 0 : null));
+  const allTests = M.tests.filter(t => mine(t.net) && direct(t));
   const tests = allTests.filter(t => t.ts >= x0 && t.ts <= x1 && !t.error && t.down_mbps != null);
-  const outages = M.outages.filter(o => mine(o[2]) && o[0] + 60 * o[1] >= x0 && o[0] <= x1);
-  const hours = group(M.hours.filter(h => mine(h.net)), H, fromHours);  // one record per hour again
-  return { M, x0, x1, span, step, s, xs, col, asleep, elsewhere, tests, allTests, hours, outages, allowed, oneNet };
+  const outages = M.outages.filter(o => mine(o[2]) && (!noVpn || !o[4]) && o[0] + 60 * o[1] >= x0 && o[0] <= x1);
+  const hours = group(M.hours.filter(h => mine(h.net) && direct(h)), H, fromHours);  // one record per hour again
+  return { M, x0, x1, span, step, s, xs, col, asleep, elsewhere, tests, allTests, hours, outages, allowed, oneNet, vpnLeftOut };
 }
 
 // ---------- header and filters ----------
@@ -591,6 +600,9 @@ function renderSummary(v) {
 
   const rssi = median(v.col("rssi").filter(ok));
   if (rssi != null && rssi < -70) add("warning", `The Wi-Fi signal is weak (typically ${rssi} dBm). Moving closer to the router, or the router somewhere more central, should help.`);
+  const dnsMin = sum(v.col("dnsfail")), vpnMin = sum(v.col("vpn"));
+  if (dnsMin) add("warning", dnsFact(dnsMin));
+  if (vpnMin) add("info", `${dur(vpnMin)} of this period was measured through a VPN. It's shown here but left out of the summary for your ISP.`);
   const changes = ipChanges(v.allTests, v.x0, v.x1);
   if (changes) add("info", `Your public internet address changed ${plural(changes, "time")} (compared within each network). Providers change addresses for several reasons.`);
   const asleep = sum(v.asleep), away = sum(v.elsewhere), total = (v.x1 - v.x0) / 60;
@@ -670,16 +682,16 @@ function bucketTitle(v, t) {
 }
 
 function stripChart(v) {
-  const measured = v.col("measured"), down = v.col("down"), loss = v.col("loss");
-  const colors = { ok: css("--good"), loss: css("--warning"), down: css("--critical"), asleep: css("--asleep"), elsewhere: css("--elsewhere") };
-  const words = { ok: "Working", loss: "Some data lost", down: "Internet down", asleep: "Mac asleep", elsewhere: "On another network", none: "Not logged" };
-  const stateOf = i => !measured[i] ? (v.elsewhere[i] > 0 ? "elsewhere" : v.asleep[i] > 0 ? "asleep" : "none") : down[i] > 0 ? "down" : loss[i] >= 2 ? "loss" : "ok";
+  const measured = v.col("measured"), down = v.col("down"), loss = v.col("loss"), dns = v.col("dnsfail"), vpn = v.col("vpn");
+  const colors = { ok: css("--good"), loss: css("--warning"), down: css("--critical"), dns: css("--serious"), asleep: css("--asleep"), elsewhere: css("--elsewhere") };
+  const words = { ok: "Working", loss: "Some data lost", down: "Internet down", dns: "Name lookups failed", asleep: "Mac asleep", elsewhere: "On another network", none: "Not logged" };
+  const stateOf = i => !measured[i] ? (v.elsewhere[i] > 0 ? "elsewhere" : v.asleep[i] > 0 ? "asleep" : "none") : down[i] > 0 ? "down" : dns[i] > 0 ? "dns" : loss[i] >= 2 ? "loss" : "ok";
   const away = v.oneNet && v.elsewhere.some(x => x > 0);
   const net = v.col("net"), netRow = v.M.nets.length > 1;  // a thin row under the blocks: which network
-  legend("lg-strip", [["Working", colors.ok, "band"], ["Some data lost", colors.loss, "band"], ["Internet down", colors.down, "band"], ["Mac asleep", colors.asleep, "band"],
+  legend("lg-strip", [["Working", colors.ok, "band"], ["Some data lost", colors.loss, "band"], ["Internet down", colors.down, "band"], ["Name lookups failed", colors.dns, "band"], ["Mac asleep", colors.asleep, "band"],
     ...(away ? [["On another network", colors.elsewhere, "band"]] : []),
     ...(netRow && !v.oneNet ? v.M.nets.filter(n => net.includes(n)).map(n => [n, netColor(n), "dot"]) : [])]);
-  setTip($("stripinfo"), `Each block is one ${STEP_WORD[v.step]}. Amber: 2% or more of pings lost. Red: the internet was down. ` +
+  setTip($("stripinfo"), `Each block is one ${STEP_WORD[v.step]}. Amber: 2% or more of pings lost. Red: the internet was down. Orange: pings worked but a name lookup (DNS) failed. ` +
     `Grey: the Mac was asleep.${away ? " Light blue: the Mac was on another network." : ""} Blank: nothing logged.${netRow && !v.oneNet ? " The thin row underneath shows which network (router) the Mac was on." : ""} Drag across any chart to zoom in; double-click to zoom out.`);
   makeChart("c-strip", netRow && !v.oneNet ? 76 : 64, {  // taller with the network row
     axes: [xAxis(), { show: false }],
@@ -700,7 +712,8 @@ function stripChart(v) {
     }] },
     plugins: [tooltipPlugin((u, i) => {
       const st = stateOf(i), r = [[colors[st] || null, words[st], ""]];
-      if (measured[i]) { r.push([null, `${measured[i]} min`, "logged"]); if (down[i]) r.push([null, `${down[i]} min`, "down"]); if (loss[i]) r.push([null, fmt(loss[i], 1) + "%", "pings lost"]); }
+      if (measured[i]) { r.push([null, `${measured[i]} min`, "logged"]); if (down[i]) r.push([null, `${down[i]} min`, "down"]); if (loss[i]) r.push([null, fmt(loss[i], 1) + "%", "pings lost"]);
+        if (dns[i]) r.push([null, `${dns[i]} min`, "DNS failed"]); if (vpn[i]) r.push([null, `${vpn[i]} min`, "through a VPN"]); }
       if (v.asleep[i] >= 1) r.push([null, `${fmt(v.asleep[i])} min`, "asleep"]);
       if (v.elsewhere[i]) r.push([null, `${fmt(v.elsewhere[i])} min`, "on another network"]);
       if (netRow && net[i]) r.push([netColor(net[i]), net[i], "network"]);
@@ -907,6 +920,9 @@ function renderReport(v) {
   if (wh && !wh.steady) facts.push(`Ping rises every day between ${hh(wh.from)} and ${hh(wh.to)}: up to ${fmtMs(wh.peak)} ms, against ${fmtMs(wh.typical)} ms the rest of the day.`);
   const changes = ipChanges(v.allTests, v.x0, v.x1);
   if (changes) facts.push(`The public IP address changed ${plural(changes, "time")} on the same network.`);
+  const dnsMin = sum(v.col("dnsfail"));
+  if (dnsMin) facts.push(dnsFact(dnsMin));
+  if (v.vpnLeftOut) facts.push(`${dur(v.vpnLeftOut)} measured through a VPN is left out of this report.`);
   if (!v.oneNet && v.M.nets.length > 1) facts.push("These figures combine more than one network. Pick your own network on the charts page before making the report.");
   if (lag && "CDF".includes(lag.g)) facts.push(`Under load, latency rises by ${fmt(lag.ms)} ms (grade ${lag.g}).`);
   const router = median(v.col("router").filter(ok)), rssi = median(v.col("rssi").filter(ok));
@@ -964,7 +980,7 @@ function renderTests(v) {
     const link = t.result_url && /^https:\/\/www\.speedtest\.net\//.test(t.result_url)
       ? el("a", {href: t.result_url, target: "_blank", rel: "noopener noreferrer", textContent: "Ookla ↗"}) : "";
     const busy = Math.max(t.loaded_ping_down_ms || 0, t.loaded_ping_up_ms || 0);
-    return [dt(t.ts), el("span", {}, k, t.conn), fmt(t.down_mbps), fmt(t.up_mbps), fmtMs(t.ping_ms), busy ? fmt(busy) : "–",
+    return [dt(t.ts), el("span", {}, k, t.conn + (t.vpn ? " (VPN)" : "")), fmt(t.down_mbps), fmt(t.up_mbps), fmtMs(t.ping_ms), busy ? fmt(busy) : "–",
       ok(t.rssi_dbm) ? String(t.rssi_dbm) : "–", t.server_name || "", link];
   });
   const more = all.length > shown.length ? [el("button", {className: "linkbtn", textContent: `Show all ${all.length}`, onclick: () => { state.allTests = true; renderTests(v); }})] : [];

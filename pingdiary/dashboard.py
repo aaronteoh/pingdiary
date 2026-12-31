@@ -31,7 +31,7 @@ CONNS = ["Wi-Fi 5 GHz", "Wi-Fi 2.4 GHz", "Ethernet", "Wi-Fi 6 GHz", "iPhone hots
 TEST_COLS = ["ts", "kind", "band", "channel", "width", "rssi_dbm", "noise_dbm", "tx_rate_mbps",
              "router_mac", "tester", "server_name", "isp", "public_ip", "down_mbps", "up_mbps",
              "ping_ms", "jitter_ms", "loaded_ping_down_ms", "loaded_ping_up_ms", "packet_loss",
-             "bytes_total", "result_url", "error", "slot_role"]
+             "bytes_total", "result_url", "error", "slot_role", "vpn"]
 
 
 def connection_name(kind, band):
@@ -42,23 +42,27 @@ def connection_name(kind, band):
 
 
 def minutes(db, since=0):
-    """One record per logged minute: (t, down, loss %, internet ms, router ms, signal dBm, conn, net).
+    """One record per logged minute: (t, down, loss %, internet ms, router ms, signal dBm, conn, net,
+    through a VPN, DNS failed while the internet answered).
     "down" = every internet ping that minute was lost. Loss is that of the better internet target,
     so one provider (Cloudflare or Google) having trouble doesn't look like trouble on your line.
     Minutes not logged are absent. A minute without a router (e.g. Wi-Fi dropped) counts as the
     network before it."""
     rows = db.execute(
         "SELECT CAST(ts / 60 AS INTEGER) * 60 AS m, target_role, SUM(sent), SUM(received), AVG(rtt_avg_ms), "
-        "MAX(rssi_dbm), MAX(kind), MAX(band), MAX(router_mac) FROM pings WHERE ts >= ? "
+        "MAX(rssi_dbm), MAX(kind), MAX(band), MAX(router_mac), MAX(vpn) FROM pings WHERE ts >= ? "
         "GROUP BY m, target ORDER BY m", (since,))
     out, cur, net = [], None, None
-    for m, role, sent, recv, rtt, rssi, kind, band, mac in rows:
+    for m, role, sent, recv, rtt, rssi, kind, band, mac, vpn in rows:
         if cur is None or cur["t"] != m:
             if cur and cur["targets"]:
                 out.append(_record(cur))
-            cur = {"t": m, "targets": [], "router": None, "rssi": None, "conn": None, "net": net}
+            cur = {"t": m, "targets": [], "router": None, "rssi": None, "conn": None, "net": net, "vpn": 0, "dns": 0}
         net = cur["net"] = mac or cur["net"]  # the network = its router's hardware (MAC) address
-        if role == "router":
+        cur["vpn"] = max(cur["vpn"], vpn or 0)
+        if role == "dns":
+            cur["dns"] = int(not recv)
+        elif role == "router":
             cur["router"] = rtt
         elif sent:
             cur["targets"].append((sent, recv or 0, rtt))
@@ -73,8 +77,10 @@ def _record(c):
     r1 = lambda x: None if x is None else round(x, 1)
     ts = c["targets"]
     rtts = [rtt for _, _, rtt in ts if rtt is not None]
-    return (c["t"], 1 if not any(recv for _, recv, _ in ts) else 0, round(min(100 * (s - r) / s for s, r, _ in ts), 1),
-            r1(statistics.fmean(rtts) if rtts else None), r1(c["router"]), c["rssi"], CONNS.index(c["conn"]), c["net"])
+    down = 0 if any(recv for _, recv, _ in ts) else 1
+    return (c["t"], down, round(min(100 * (s - r) / s for s, r, _ in ts), 1),
+            r1(statistics.fmean(rtts) if rtts else None), r1(c["router"]), c["rssi"], CONNS.index(c["conn"]), c["net"],
+            c["vpn"], c["dns"] and 1 - down)
 
 
 def _columns(records, names):
@@ -82,12 +88,12 @@ def _columns(records, names):
 
 
 def hours(mins, tz):
-    """Group minute records into local clock hours, one record per network, so an hour split between
+    """Group minute records into local clock hours, one record per network (and VPN or not), so an hour split between
     home and a cafe never credits one with the other's outage. Measured and down minutes (total),
     loss (average), ping and router (median), ping p95, signal (median), connection (most common)."""
     groups = {}
     for r in mins:
-        groups.setdefault(((r[0] + tz) // 3600 * 3600 - tz, r[7]), []).append(r)
+        groups.setdefault(((r[0] + tz) // 3600 * 3600 - tz, r[7], r[8]), []).append(r)
     out = []
     for key in sorted(groups, key=lambda k: (k[0], groups[k][0][0])):  # by hour, then first seen
         t, g = key[0], groups[key]
@@ -99,21 +105,21 @@ def hours(mins, tz):
                     ping[min(len(ping) - 1, int(0.95 * len(ping)))] if ping else None,
                     round(statistics.median(router), 1) if router else None,
                     round(statistics.median(rssi)) if rssi else None,
-                    statistics.mode(r[6] for r in g), key[1]))
+                    statistics.mode(r[6] for r in g), key[1], sum(r[8] for r in g), sum(r[9] for r in g)))
     return out
 
 
 def outages(mins):
-    """Runs of consecutive "down" minutes: [[start, minutes, network, minutes the router answered], ...].
+    """Runs of consecutive "down" minutes: [[start, minutes, network, minutes the router answered, VPN], ...].
     The router answering while the internet didn't suggests trouble beyond the local link."""
     out, run = [], None
     for r in mins:
         if not r[1]:
             run = None
             continue
-        # one missing minute doesn't split a run; a change of network does
-        if not (run and run[2] == r[7] and r[0] - (run[0] + 60 * run[1]) <= 60):
-            run = [r[0], 0, r[7], 0]
+        # one missing minute doesn't split a run; a change of network or VPN does
+        if not (run and run[2] == r[7] and run[4] == r[8] and r[0] - (run[0] + 60 * run[1]) <= 60):
+            run = [r[0], 0, r[7], 0, r[8]]
             out.append(run)
         run[1] += 1
         run[3] += r[4] is not None
@@ -150,7 +156,7 @@ def build_recent(db_path=DB_PATH, now=None):
     try:
         first = db.execute("SELECT MIN(ts) FROM pings").fetchone()[0]
         return {"generated": now, "first": int(first or now), "since": since, "conns": CONNS,
-                "minutes": _columns(minutes(db, since), ["t", "down", "loss", "ping", "router", "rssi", "conn", "net"]),
+                "minutes": _columns(minutes(db, since), ["t", "down", "loss", "ping", "router", "rssi", "conn", "net", "vpn", "dnsfail"]),
                 "tests": _tests(db, since), "sleeps": _sleeps(db, since)}
     finally:
         db.close()
@@ -165,7 +171,7 @@ def build_history(db_path=DB_PATH, now=None):
         while hrs and hrs[-1][0] + 3600 > now:  # this hour isn't over: the page builds it from minutes
             hrs.pop()
         return {"generated": now, "conns": CONNS,
-                "hours": _columns(hrs, ["t", "measured", "down", "loss", "ping", "p95", "router", "rssi", "conn", "net"]),
+                "hours": _columns(hrs, ["t", "measured", "down", "loss", "ping", "p95", "router", "rssi", "conn", "net", "vpn", "dnsfail"]),
                 "outages": outages(mins), "tests": _tests(db, 0), "sleeps": _sleeps(db, 0)}
     finally:
         db.close()

@@ -84,6 +84,10 @@ def report(days="7"):
         minutes.setdefault(int(ts // 60), []).append(recv > 0)
     down = sum(1 for got in minutes.values() if not any(got))
     print(f"\nMinutes logged: {len(minutes)}, internet down: {down}")
+    vpn, dns = db.execute("SELECT count(DISTINCT CASE WHEN vpn THEN CAST(ts / 60 AS INTEGER) END), "
+                          "count(CASE WHEN target_role = 'dns' AND received = 0 THEN 1 END) FROM pings WHERE ts >= ?",
+                          (since,)).fetchone()
+    print(f"Through a VPN: {vpn} min. Failed DNS lookups: {dns}.")
 
     events = db.execute("SELECT type, count(*) FROM events WHERE ts >= ? GROUP BY type", (since,)).fetchall()
     print("Events: " + (", ".join(f"{t} {n}" for t, n in events) or "none"))
@@ -92,6 +96,7 @@ def report(days="7"):
 def open_dashboard():
     if not DB_PATH.exists():
         sys.exit("Nothing logged yet.")
+    Store().close()  # brings an older database up to date
     page = dashboard.export()
     print(f"Dashboard: {page}\n(The background logger refreshes its data every minute; bookmark it.)")
     connection.run(["open", str(page)])

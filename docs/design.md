@@ -17,6 +17,12 @@ for charts that are by the minute. A minute is "down"
 only when both internet targets lost every packet; its packet loss is the better target's, so
 trouble at Cloudflare or Google alone doesn't show as trouble on your line.
 
+**DNS:** each round also asks the Mac's DNS server for `apple.com` with `dig` (built in; it
+skips the Mac's cache). A failure while pings work is shown separately and isn't an outage.
+**VPN:** if the route to 1.1.1.1 leaves through a tunnel interface (`utun`, `ipsec`, `ppp`),
+the minute is labelled; such minutes and tests are left out of the ISP summary. This covers
+VPNs that don't become the default route. A split VPN that doesn't carry 1.1.1.1 isn't flagged.
+
 **Speed tests only run while the user is away.** When one is due, the logger waits - as long
 as it takes - and checks every 30 s. This keeps tests from slowing the user down, keeps the
 user's own traffic out of the results. While the user is at the Mac there are no speed tests;
