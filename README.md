@@ -58,7 +58,8 @@ brew tap teamookla/speedtest && brew install speedtest && speedtest
 ## Speed tests on your networks
 
 The logger pings on every network. It runs scheduled speed tests only on the networks you
-choose, as many as you like. Connect the Mac to a network, then:
+choose, as many as you like. (The `speedtests` commands are not in the 0.2.0 download
+yet; to use them now, get the code with `git clone`.) Connect the Mac to a network, then:
 
 ```bash
 python3 -m pingdiary speedtests on home      # the name is optional, and shows on the charts
