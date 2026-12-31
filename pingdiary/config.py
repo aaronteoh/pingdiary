@@ -38,7 +38,7 @@ def load_config():
     if not isinstance(servers, list) or not all(isinstance(s, int) and not isinstance(s, bool) for s in servers):
         raise ConfigError('"speedtest_servers" must be a list of Ookla server ids (numbers), in order of preference')
 
-    routers = cfg.get("speedtest_routers", [])  # empty = test on any network (except mobile data)
+    routers = cfg.get("speedtest_routers", [])  # scheduled tests run only here; empty = ping only
     if not isinstance(routers, list) or not all(isinstance(r, str) for r in routers):
         raise ConfigError('"speedtest_routers" must be a list of router MAC addresses, as `check` shows them')
 

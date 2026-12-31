@@ -15,8 +15,13 @@ IPHONE_HOTSPOT_GATEWAY = "172.20.10.1"  # iPhone Personal Hotspot always uses 17
 METERED_KINDS = {"iphone_hotspot", "iphone_usb"}
 
 
+DATA_NOTE = "one test can use about 1 GB on fast fibre; every 2.5 h that is up to about 288 GB a month"
+
+
 def speedtest_allowed(snap):
-    return snap["kind"] not in METERED_KINDS and snap["kind"] != "offline"
+    # "hotspot" also covers a VPN running over an iPhone hotspot, where the kind is "other"
+    return (snap["kind"] not in METERED_KINDS and snap["kind"] != "offline"
+            and not (snap.get("wifi") or {}).get("hotspot"))
 
 
 def run(cmd, timeout=15):

@@ -22,11 +22,11 @@ as it takes - and checks every 30 s. This keeps tests from slowing the user down
 user's own traffic out of the results. While the user is at the Mac there are no speed tests;
 pings still catch outages.
 
-**Speed tests:** one every `test_every_hours` (2.5) on whatever the Mac is connected to,
-except an iPhone hotspot (mobile data). Other phones' hotspots can't be told from Wi-Fi, so
-`speedtest_routers` (router MACs, from `check`) limits scheduled tests to the networks listed;
-others are skipped (`speedtest_skipped`). Nothing guesses which network is "home": the most
-used one needn't be. `test` by hand runs anywhere except an iPhone hotspot.
+**Speed tests:** opt-in per network. One every `test_every_hours` (2.5), only on the routers
+listed in `speedtest_routers`; with none listed the logger only pings, because a test can move
+about 1 GB (up to ~288 GB a month). Nothing guesses which network is "home": the most used one
+needn't be. Existing installs with no list also become ping-only: nobody agreed to that data
+use, and `install` says so. `test` by hand runs anywhere except an iPhone hotspot.
 The schedule carries on across restarts: the next test is due `test_every_hours` after the
 last one stored, or a minute after start if that has passed (e.g. on the first install).
 A test fills the line for ~25 s and slows every device on it, so tests are spread out;

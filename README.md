@@ -10,8 +10,8 @@ internet dropped, how fast it really is, and whether the problem is your Wi-Fi o
   was down and for roughly how long. A drop shorter than a minute can be missed.
 - **Wi-Fi or ISP?** If the router answers but the internet doesn't, the trouble is probably
   beyond your Wi-Fi: your provider, the router's own connection, a VPN or ping filtering.
-- **Real speeds:** runs a speed test every few hours, but only while you're away from the
-  Mac, so it never slows you down.
+- **Real speeds (opt-in):** on the networks you choose, runs a speed test every few hours
+  while you're away from the Mac. It uses a lot of data: see below.
 - **Evidence for your ISP:** a short report for any dates you pick, ready to save as PDF.
   It covers outages, speeds, and problems that repeat at the same times of day or days of the
   week.
@@ -38,7 +38,7 @@ There's nothing else to install: no `pip`, no virtual environment.
 ```bash
 git clone https://github.com/aaronteoh/pingdiary.git && cd pingdiary    # or download the ZIP and open Terminal in that folder
 python3 -m pingdiary check       # what am I connected to? is everything set up?
-python3 -m pingdiary install     # start logging in the background, from login on
+python3 -m pingdiary install     # start logging (pings only) in the background, from login on
 python3 -m pingdiary dashboard   # open the charts page (bookmark it: it updates every minute)
 ```
 
@@ -85,16 +85,20 @@ to show a problem keeps coming back.
   - the Mac isn't overloaded: no more programs waiting for the processor than it has cores
     (the 1-minute load average from `uptime`)
 - **Speed tests:**
-  - Each test fills your line for about 25 s and uses about 1 GB on fast fibre.
-  - They never run on an iPhone hotspot. Another phone's hotspot looks like ordinary Wi-Fi,
-    so to keep tests off it, list the routers to test on in `speedtest_routers`.
+  - **Off until you choose a network.** `python3 -m pingdiary check` shows the router
+    address to add to `speedtest_routers`; then run `install` again.
+  - **Data use:** each test fills your line for about 25 s and can use about 1 GB on fast
+    fibre. Every 2.5 h, that is up to about 288 GB a month.
+  - **Upgrading from an earlier version:** an empty or missing `speedtest_routers` used to
+    mean "any network". It now means ping only, so add your network to keep testing.
+  - They never run on an iPhone hotspot.
 - **Optional settings** live in `~/.config/pingdiary/config.json`; copy
   `config.example.json` to start:
   - `test_every_hours` (default 2.5)
   - `speedtest_servers`: Ookla server ids in order of preference, listed by `speedtest -L`.
     An automatic pick can be a server that caps your speed.
-  - `speedtest_routers`: run speed tests only on these networks. Use the router addresses
-    that `check` shows. Leave it empty to test on any network.
+  - `speedtest_routers`: the networks to run scheduled speed tests on, as the router
+    addresses that `check` shows. Empty (the default) means ping only.
 - **What's logged:** pings and speed tests are tagged with the connection type, band, channel,
   signal and the router's hardware (MAC) address. Speed tests also record your public IP and
   ISP. Wi-Fi names and location aren't logged, because macOS hides them from scripts.
@@ -117,7 +121,7 @@ to show a problem keeps coming back.
    tail -20 ~/Library/Application\ Support/pingdiary/daemon.log
    ```
 3. **No speed tests?**
-   - They wait until you're away, and skip networks not in `speedtest_routers` (if set).
+   - Scheduled tests run only on networks in `speedtest_routers`, and wait until you're away.
    - If the Mac sleeps whenever you leave it, they rarely get a chance.
    - `python3 -m pingdiary test` runs one now.
    - Skipped tests show in `report` under "Events".

@@ -20,7 +20,7 @@ from pingdiary.store import DB_PATH, Store
 def check():
     cfg = config.load_config()
     print(f"Config:  {config.CONFIG_PATH}" + ("" if config.CONFIG_PATH.exists() else " (none, using defaults)")
-          + f"  ->  speed test every {cfg['test_every_hours']} h when you're away")
+)
 
     snap = connection.snapshot()
     w = snap.get("wifi") or {}
@@ -34,11 +34,22 @@ def check():
     print("Tester:  " + (f"Ookla ({'licence accepted' if licence.exists() else 'run `speedtest` once to accept its licence'})"
                          if ookla else "Apple networkQuality (Ookla not installed)"))
 
+    print("Speed:   " + speed_status(cfg, snap))
     print("Logger:  " + ("running in the background" if launchagent.is_installed() else "not installed"))
     print(f"Data:    {DB_PATH}" + ("" if DB_PATH.exists() else " (nothing yet)"))
 
 
+def speed_status(cfg, snap):
+    if daemon.scheduled_ok(cfg, snap):
+        return f"tests on this network every {cfg['test_every_hours']} h when you're away ({connection.DATA_NOTE})"
+    if not connection.speedtest_allowed(snap) or not snap["router_mac"]:
+        return "no scheduled tests on this connection"
+    return (f"ping only on this network. To test it too ({connection.DATA_NOTE}), add "
+            f'"{snap["router_mac"]}" to "speedtest_routers" in {config.CONFIG_PATH}, then run `install`')
+
+
 def test():
+    print(f"Note: {connection.DATA_NOTE}. Testing now...")
     daemon.speed_test(config.load_config(), Store(), "manual")
 
 

@@ -28,7 +28,7 @@ def launchctl(*args):
 
 
 def install():
-    config.load_config()  # refuse to install with a broken config
+    cfg = config.load_config()  # refuse to install with a broken config
     src = Path(__file__).resolve().parent
     if APP_DIR.exists():
         shutil.rmtree(APP_DIR)
@@ -60,6 +60,8 @@ def install():
     print("Waiting for the first ping...", end=" ", flush=True)
     if first_ping_since(started):
         print("logging.")
+        if not cfg["speedtest_routers"]:
+            print("Ping only: no speed tests until you list a network. `python3 -m pingdiary check` shows how.")
     else:
         lines = LOG.read_text(errors="replace").splitlines()[-10:] if LOG.exists() else []
         sys.exit("nothing logged after 30 s. The end of the log:\n  " + "\n  ".join(lines))

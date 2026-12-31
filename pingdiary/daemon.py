@@ -7,9 +7,9 @@ Speed tests only run while the user is away (see idle.py), so they never slow do
 you're doing and your own traffic doesn't skew them. When a test is due, the logger waits
 until you're away, however long that takes; pings carry on meanwhile.
 
-Every `test_every_hours`: one speed test on whatever the Mac is connected to - or, if
-`speedtest_routers` is set, only on those networks (by router MAC). Never on an iPhone
-hotspot/USB (mobile data). The logger never changes the connection.
+Every `test_every_hours`: one speed test, only on the networks listed in `speedtest_routers`
+(by router MAC); with none listed the logger only pings. Never on an iPhone hotspot/USB
+(mobile data). The logger never changes the connection.
 Sleep shows up as a `sleep_gap` event, never as an outage.
 """
 import signal
@@ -60,15 +60,19 @@ def ping_all(snap, targets, db):
                  "rtt_max_ms": float(rtt.group(3)) if rtt else None})
 
 
+def scheduled_ok(cfg, snap):
+    """May a scheduled speed test run here? Only on a network the user listed: ping-only is the default."""
+    return speedtest_allowed(snap) and snap["router_mac"] in cfg["speedtest_routers"]
+
+
 def speed_test(cfg, db, role):
     """One speed test on the current connection, stored with its link details. Scheduled tests
-    keep to `speedtest_routers` when set; a manual one (`test`) runs anywhere but mobile data."""
+    run only on `speedtest_routers`; a manual one (`test`) runs anywhere but mobile data."""
     snap = snapshot()  # with Wi-Fi details (~5 s)
     if snap["kind"] == "wifi" and not (snap.get("wifi") or {}).get("band"):
         snap = snapshot()  # reading Wi-Fi details can fail once when the Mac is very busy: try again
-    only = cfg["speedtest_routers"] if role == "scheduled" else []
-    reason = (snap["kind"] if not speedtest_allowed(snap)
-              else "not in speedtest_routers" if only and snap["router_mac"] not in only else None)
+    reason = ("mobile data or offline" if not speedtest_allowed(snap)
+              else "not in speedtest_routers" if role == "scheduled" and not scheduled_ok(cfg, snap) else None)
     if reason:
         db.event("speedtest_skipped", {"reason": reason, "role": role})
         log(f"speed test skipped ({reason})")
@@ -130,7 +134,10 @@ def run():
     last_test = db.db.execute("SELECT MAX(ts) FROM speedtests").fetchone()[0] or 0
     # the schedule carries on across restarts; a minute after start if a test is overdue (or none yet)
     test_due = max(time.time() + 60, last_test + interval)
-    log(f"next speed test due {time.strftime('%H:%M', time.localtime(test_due))} (once away)")
+    if cfg["speedtest_routers"]:
+        log(f"next speed test due {time.strftime('%H:%M', time.localtime(test_due))} (once away, on a listed network)")
+    else:
+        log("ping only: no network listed in speedtest_routers")
     next_away_check = 0
     next_ping = time.time()
     next_history = 0
@@ -149,9 +156,11 @@ def run():
                 ping_all(links.get(), cfg["ping_targets"], db)
                 next_ping = (time.time() // 60 + 1) * 60  # the start of the next clock minute: one ping per minute, no drift
                 export_dashboard = True
-            if now >= test_due and now >= next_away_check:
+            if cfg["speedtest_routers"] and now >= test_due and now >= next_away_check:
                 next_away_check = now + AWAY_CHECK
-                is_away, info = idle.away(cfg["idle_minutes"], links.get()["default_interface"])
+                link = links.get()
+                is_away, info = (idle.away(cfg["idle_minutes"], link["default_interface"])
+                                 if scheduled_ok(cfg, link) else (False, None))
                 if is_away:
                     log(f"away ({info}): testing")
                     speed_test(cfg, db, "scheduled")
