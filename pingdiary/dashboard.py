@@ -149,13 +149,13 @@ def _sleeps(db, since):
     return out
 
 
-def build_recent(db_path=DB_PATH, now=None):
+def build_recent(db_path=DB_PATH, now=None, names=None):
     now = int(now or time.time())
     since = now - RECENT_DAYS * 86400
     db = _open(db_path)
     try:
         first = db.execute("SELECT MIN(ts) FROM pings").fetchone()[0]
-        return {"generated": now, "first": int(first or now), "since": since, "conns": CONNS,
+        return {"generated": now, "first": int(first or now), "since": since, "conns": CONNS, "names": names or {},
                 "minutes": _columns(minutes(db, since), ["t", "down", "loss", "ping", "router", "rssi", "conn", "net", "vpn", "dnsfail"]),
                 "tests": _tests(db, since), "sleeps": _sleeps(db, since)}
     finally:
@@ -189,7 +189,11 @@ def export(db_path=DB_PATH, out_dir=OUT_DIR, history=True):
     out_dir.mkdir(parents=True, exist_ok=True)
     if history or not (out_dir / "index.html").exists():  # the page itself: refreshed hourly is plenty
         shutil.copytree(WEB_SRC, out_dir, dirs_exist_ok=True)
-    _write(out_dir / "recent.js", "PINGDIARY_RECENT", build_recent(db_path))
+    try:
+        names = config.load_config()["router_names"]
+    except config.ConfigError:
+        names = {}
+    _write(out_dir / "recent.js", "PINGDIARY_RECENT", build_recent(db_path, names=names))
     if history or not (out_dir / "history.js").exists():
         _write(out_dir / "history.js", "PINGDIARY_HISTORY", build_history(db_path))
     return out_dir / "index.html"

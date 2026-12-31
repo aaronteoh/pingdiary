@@ -114,6 +114,31 @@ def speed_test(cfg, db, role):
     return snap
 
 
+class ConfigWatch:
+    """The settings, re-read when the file changes, so `speedtests on/off` needs no restart.
+    A change that can't be read is logged once and the last good settings stay."""
+
+    def __init__(self):
+        self.text, self.cfg = self._text(), config.load_config()
+
+    def _text(self):
+        try:
+            return config.CONFIG_PATH.read_text()
+        except OSError:
+            return ""
+
+    def get(self):
+        text = self._text()
+        if text != self.text:
+            self.text = text
+            try:
+                self.cfg = config.load_config()
+                log("settings changed: now using them")
+            except config.ConfigError as e:
+                log(f"settings not changed: {e}")
+        return self.cfg
+
+
 class LinkCache:
     """Connection info for the per-minute pings without running system_profiler (~5 s) every
     minute: the full read is reused while the interface and router stay the same, and
@@ -137,7 +162,8 @@ class LinkCache:
 
 def run():
     try:
-        cfg = config.load_config()
+        settings = ConfigWatch()
+        cfg = settings.cfg
     except config.ConfigError as e:
         sys.exit(f"Config error: {e}")
     db = Store()
@@ -153,10 +179,9 @@ def run():
     db.event("start", cfg)
     log(f"started (speed test every {cfg['test_every_hours']} h when away); data in {config.DATA_DIR}")
     links = LinkCache()
-    interval = cfg["test_every_hours"] * 3600
     last_test = db.db.execute("SELECT MAX(ts) FROM speedtests").fetchone()[0] or 0
     # the schedule carries on across restarts; a minute after start if a test is overdue (or none yet)
-    test_due = max(time.time() + 60, last_test + interval)
+    test_due = max(time.time() + 60, last_test + cfg["test_every_hours"] * 3600)
     if cfg["speedtest_routers"]:
         log(f"next speed test due {time.strftime('%H:%M', time.localtime(test_due))} (once away, on a listed network)")
     else:
@@ -175,6 +200,7 @@ def run():
             next_ping = now + WAKE_SETTLE  # Wi-Fi is still reconnecting: don't log that as an outage
         last_tick = now
         try:
+            cfg = settings.get()
             if now >= next_ping:
                 ping_all(links.get(), cfg["ping_targets"], db)
                 next_ping = (time.time() // 60 + 1) * 60  # the start of the next clock minute: one ping per minute, no drift
@@ -187,7 +213,7 @@ def run():
                 if is_away:
                     log(f"away ({info}): testing")
                     speed_test(cfg, db, "scheduled")
-                    test_due = time.time() + interval
+                    test_due = time.time() + cfg["test_every_hours"] * 3600
                     export_dashboard = True
             if export_dashboard:  # after each ping and test: the open charts page is never > 1 min old
                 export_dashboard = False

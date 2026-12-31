@@ -58,20 +58,24 @@ brew tap teamookla/speedtest && brew install speedtest && speedtest
 ## Speed tests on your networks
 
 The logger pings on every network. It runs scheduled speed tests only on the networks you
-list, and you can list as many as you like (home, office, a hotel). To add one:
+choose, as many as you like. Connect the Mac to a network, then:
 
-1. Connect the Mac to that network and run `python3 -m pingdiary check`. Copy the router
-   address it shows after `router`.
-2. Add it to `speedtest_routers` in `~/.config/pingdiary/config.json` (create the file if
-   it isn't there). Keep the ones already listed, separated by commas. These two addresses
-   are examples:
+```bash
+python3 -m pingdiary speedtests on home      # the name is optional, and shows on the charts
+python3 -m pingdiary speedtests              # list your networks
+python3 -m pingdiary speedtests off          # stop testing this one (or: off home)
+```
 
-   ```json
-   {
-     "speedtest_routers": ["02:00:5e:00:00:01", "02:00:5e:00:00:02"]
-   }
-   ```
-3. Run `python3 -m pingdiary install` again, so the logger reads the new list.
+No restart is needed. A test still waits until it's due and you're away from the Mac.
+`on` never changes a network that's already listed; to rename one, edit
+`~/.config/pingdiary/config.json`. A hand-written list looks like this (only `id`, the
+router address that `check` shows, is required):
+
+```json
+{
+  "speedtest_routers": [{"id": "02:00:5e:00:00:01", "name": "home"}]
+}
+```
 
 ## Commands
 
@@ -81,6 +85,7 @@ list, and you can list as many as you like (home, office, a hotel). To add one:
 | `install` / `uninstall` | start / stop the background logger (your data is kept) |
 | `dashboard` | open the charts page |
 | `report [DAYS]` | a text summary of the last DAYS days (default 7) |
+| `speedtests` | the networks that get speed tests: `on [name]`, `off [name]` |
 | `test` | one speed test now |
 | `run` | run the logger in this window instead (Ctrl-C to stop) |
 
@@ -106,12 +111,11 @@ to show a problem keeps coming back.
   - the Mac isn't overloaded: no more programs waiting for the processor than it has cores
     (the 1-minute load average from `uptime`)
 - **Speed tests:**
-  - **Off until you choose a network.** `python3 -m pingdiary check` shows the router
-    address to add to `speedtest_routers`; then run `install` again.
+  - **Off until you choose a network**, with `python3 -m pingdiary speedtests on`.
   - **Data use:** each test fills your line for about 25 s and can use about 1 GB on fast
     fibre. Every 2.5 h, that is up to about 288 GB a month.
   - **Upgrading from an earlier version:** an empty or missing `speedtest_routers` used to
-    mean "any network". It now means ping only, so add your network to keep testing.
+    mean "any network". It now means ping only; run `speedtests on` there to keep testing.
   - They never run on an iPhone hotspot.
 - **Optional settings** live in `~/.config/pingdiary/config.json`; copy
   `config.example.json` to start:

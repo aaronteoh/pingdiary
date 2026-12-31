@@ -33,6 +33,9 @@ listed in `speedtest_routers`; with none listed the logger only pings, because a
 about 1 GB (up to ~288 GB a month). Nothing guesses which network is "home": the most used one
 needn't be. Existing installs with no list also become ping-only: nobody agreed to that data
 use, and `install` says so. `test` by hand runs anywhere except an iPhone hotspot.
+`speedtests on/off` edits the list; a record is the router MAC plus an optional name and the
+date added, which only people read. The logger re-reads the config when it changes. Names go
+into the local charts page, not the ISP summary.
 The schedule carries on across restarts: the next test is due `test_every_hours` after the
 last one stored, or a minute after start if that has passed (e.g. on the first install).
 A test fills the line for ~25 s and slows every device on it, so tests are spread out;
@@ -122,6 +125,7 @@ seen; `report` flags tests whose pre-test ping was high ("line busy") and leaves
 | `pingdiary/daemon.py` | the logger loop: pings and speed tests |
 | `pingdiary/connection.py` | what are we connected to (Wi-Fi details, Ethernet, hotspot) |
 | `pingdiary/speedtest.py` | Ookla, falling back to Apple `networkQuality` |
+| `pingdiary/networks.py` | the list of networks to speed-test |
 | `pingdiary/idle.py` | is the user away? |
 | `pingdiary/store.py` | SQLite tables |
 | `pingdiary/config.py` | settings and defaults (`PINGDIARY_HOME`, `PINGDIARY_DATA` override the folders) |

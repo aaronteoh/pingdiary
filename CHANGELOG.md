@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0 (not released yet)
+
+- `speedtests on [name]`, `speedtests off [name]` and `speedtests` to choose and list the
+  networks that get speed tests. No restart needed: the logger picks up config changes.
+- The charts page shows your network names.
+
 ## 0.2.0 (2027-01-01)
 
 **Changed: speed tests are now opt-in.** Scheduled tests run only on networks listed in

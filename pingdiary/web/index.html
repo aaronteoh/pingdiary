@@ -185,7 +185,7 @@ td.n, th.n { text-align: right; }
     </span>
     <div><span class="flabel">Detail</span><span class="seg" id="steps"></span></div>
     <div id="netwrap" hidden><span class="flabel">Network</span><span class="seg" id="nets"></span><span class="info" tabindex="0"
-      data-tip="Each network is shown by its router's hardware (MAC) address: macOS hides Wi-Fi names. Mesh points of one router share an address. Pick one to see only its figures. To tell which is which, run `python3 -m pingdiary check` while connected."></span></div>
+      data-tip="Each network is shown by its router's hardware (MAC) address: macOS hides Wi-Fi names. Mesh points of one router share an address. Pick one to see only its figures. A network added with `python3 -m pingdiary speedtests on home` shows that name."></span></div>
     <button class="iconbtn" style="margin-left:auto" id="ispbtn" title="A summary of this period for your ISP, to print or save as PDF">Summary for your ISP ↗</button>
   </div>
 
@@ -370,7 +370,7 @@ function buildModel(R, Hs) {
   const old = x => x < R.since;
   const nets = [...new Set(hours.map(h => h.net).filter(ok))];  // networks (router MACs), in the order first seen
   return {
-    now: R.generated, first: R.first, since: R.since, minutes, hours, nets,
+    now: R.generated, first: R.first, since: R.since, minutes, hours, nets, names: R.names || {},
     tests: (Hs ? Hs.tests.filter(t => old(t.ts)) : []).concat(R.tests),
     sleeps: (Hs ? Hs.sleeps.filter(s => old(s[1])) : []).concat(R.sleeps),
     outages: (Hs ? Hs.outages.filter(o => old(o[0] + 60 * o[1])) : []).concat(runs(minutes)),
@@ -498,7 +498,7 @@ function renderTop(v) {
 }
 function renderNets(v) {
   $("netwrap").hidden = v.M.nets.length < 2;
-  $("nets").replaceChildren(...[["all", "All"], ...v.M.nets.map(n => [n, n])].map(([k, label]) => {
+  $("nets").replaceChildren(...[["all", "All"], ...v.M.nets.map(n => [n, netName(n)])].map(([k, label]) => {
     const b = el("button", {}, ...(k === "all" ? [] : [netKey(k)]), label); b.setAttribute("aria-pressed", String(state.net === k));
     b.onclick = () => { state.net = k; render(); }; return b;
   }));
@@ -527,6 +527,7 @@ function grade(ms) {
 const LAG_TIP = "How much slower everything gets while the line is full (measured during speed tests: ping while downloading/uploading, minus normal ping). " +
   "A+ under 5 ms, A under 30, B under 60, C under 200, D under 400, F more. Over 100 ms makes calls and games stutter while anyone downloads. Known as \"bufferbloat\"; a router setting called SQM or Smart Queue usually fixes it.";
 const netColor = n => css(NET_COLORS[model().nets.indexOf(n) % NET_COLORS.length]);
+const netName = n => model().names[n] || n;  // the name given with `speedtests on`, else the router
 const netKey = n => { const k = el("span", {className: "key"}); k.style.background = netColor(n); return k; };
 const currentConn = v => v.tests.length ? v.tests[v.tests.length - 1].conn : null;
 
@@ -690,7 +691,7 @@ function stripChart(v) {
   const net = v.col("net"), netRow = v.M.nets.length > 1;  // a thin row under the blocks: which network
   legend("lg-strip", [["Working", colors.ok, "band"], ["Some data lost", colors.loss, "band"], ["Internet down", colors.down, "band"], ["Name lookups failed", colors.dns, "band"], ["Mac asleep", colors.asleep, "band"],
     ...(away ? [["On another network", colors.elsewhere, "band"]] : []),
-    ...(netRow && !v.oneNet ? v.M.nets.filter(n => net.includes(n)).map(n => [n, netColor(n), "dot"]) : [])]);
+    ...(netRow && !v.oneNet ? v.M.nets.filter(n => net.includes(n)).map(n => [netName(n), netColor(n), "dot"]) : [])]);
   setTip($("stripinfo"), `Each block is one ${STEP_WORD[v.step]}. Amber: 2% or more of pings lost. Red: the internet was down. Orange: pings worked but a name lookup (DNS) failed. ` +
     `Grey: the Mac was asleep.${away ? " Light blue: the Mac was on another network." : ""} Blank: nothing logged.${netRow && !v.oneNet ? " The thin row underneath shows which network (router) the Mac was on." : ""} Drag across any chart to zoom in; double-click to zoom out.`);
   makeChart("c-strip", netRow && !v.oneNet ? 76 : 64, {  // taller with the network row
@@ -716,7 +717,7 @@ function stripChart(v) {
         if (dns[i]) r.push([null, `${dns[i]} min`, "DNS failed"]); if (vpn[i]) r.push([null, `${vpn[i]} min`, "through a VPN"]); }
       if (v.asleep[i] >= 1) r.push([null, `${fmt(v.asleep[i])} min`, "asleep"]);
       if (v.elsewhere[i]) r.push([null, `${fmt(v.elsewhere[i])} min`, "on another network"]);
-      if (netRow && net[i]) r.push([netColor(net[i]), net[i], "network"]);
+      if (netRow && net[i]) r.push([netColor(net[i]), netName(net[i]), "network"]);
       return { title: bucketTitle(v, v.xs[i]), rows: r };
     })],
   }, v.xs.length ? [v.xs, v.xs.map(() => 1)] : null, v);

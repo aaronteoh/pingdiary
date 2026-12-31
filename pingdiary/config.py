@@ -39,10 +39,13 @@ def load_config():
         raise ConfigError('"speedtest_servers" must be a list of Ookla server ids (numbers), in order of preference')
 
     routers = cfg.get("speedtest_routers", [])  # scheduled tests run only here; empty = ping only
-    if not isinstance(routers, list) or not all(isinstance(r, str) for r in routers):
-        raise ConfigError('"speedtest_routers" must be a list of router MAC addresses, as `check` shows them')
+    entries = [{"id": r} if isinstance(r, str) else r for r in routers] if isinstance(routers, list) else None
+    if entries is None or not all(isinstance(e, dict) and isinstance(e.get("id"), str) for e in entries):
+        raise ConfigError('"speedtest_routers" must be a list of networks: router MAC addresses, as `check` '
+                          'shows them, or {"id": address, "name": ...}')
 
-    out = {"speedtest_servers": servers, "speedtest_routers": [r.lower() for r in routers]}
+    out = {"speedtest_servers": servers, "speedtest_routers": [e["id"].lower() for e in entries],
+           "router_names": {e["id"].lower(): str(e["name"]) for e in entries if e.get("name")}}
     for key, default in DEFAULTS.items():
         val = cfg.get(key, default)
         if isinstance(default, list):

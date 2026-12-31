@@ -3,17 +3,19 @@
   python3 -m pingdiary check           is everything set up, and what am I connected to?
   python3 -m pingdiary test            one speed test now (saved)
   python3 -m pingdiary run             run the logger in this window (Ctrl-C to stop)
+  python3 -m pingdiary speedtests      networks that get speed tests (on [NAME] / off [NAME])
   python3 -m pingdiary report [DAYS]   summary of the last DAYS days (default 7)
   python3 -m pingdiary dashboard       open the charts page in your browser
   python3 -m pingdiary install         run the logger in the background, from login on
   python3 -m pingdiary uninstall       stop the background logger (data is kept)
 """
+import json
 import statistics
 import sys
 import time
 from pathlib import Path
 
-from pingdiary import __version__, config, connection, daemon, dashboard, launchagent, speedtest
+from pingdiary import __version__, config, connection, daemon, dashboard, launchagent, networks, speedtest
 from pingdiary.store import DB_PATH, Store
 
 
@@ -41,11 +43,43 @@ def check():
 
 def speed_status(cfg, snap):
     if daemon.scheduled_ok(cfg, snap):
-        return f"tests on this network every {cfg['test_every_hours']} h when you're away ({connection.DATA_NOTE})"
+        name = cfg["router_names"].get(snap["router_mac"])
+        return f"tests on this network{f' ({name})' if name else ''} every {cfg['test_every_hours']} h when you're away ({connection.DATA_NOTE})"
     if not connection.speedtest_allowed(snap) or not snap["router_mac"]:
         return "no scheduled tests on this connection"
-    return (f"ping only on this network. To test it too ({connection.DATA_NOTE}), add "
-            f'"{snap["router_mac"]}" to "speedtest_routers" in {config.CONFIG_PATH}, then run `install`')
+    return f"ping only on this network. To test it too ({connection.DATA_NOTE}), run `speedtests on`"
+
+
+def speedtests(action="list", *words):
+    text = " ".join(words).strip()
+    snap = connection.snapshot(with_wifi_details=False)
+    here = snap["router_mac"] if connection.speedtest_allowed(snap) else None
+    if action == "on":
+        if not here:
+            sys.exit("Can't add this connection: offline, mobile data, or the router can't be read (a VPN?).")
+        if not networks.add(here, text, time.strftime("%Y-%m-%d %H:%M")):
+            print(f"Already on for this network ({here}). Nothing changed.")
+        else:
+            print(f"Speed tests on for {text or here} ({connection.DATA_NOTE}).\n"
+                  "No restart needed. The next one runs when due, once you're away from the Mac.")
+    elif action == "off":
+        key = text or snap["router_mac"]
+        gone = networks.remove(key) if key else []
+        if not gone:
+            print(f"{key or 'This connection'} is not in the list. Nothing changed.")
+        for r in gone:
+            print(f"Speed tests off for {r.get('name') or r['id']}. To put it back, connect to it and run "
+                  f"`speedtests on {r.get('name', '')}`".rstrip() + ", or add this to "
+                  f'"speedtest_routers" in {config.CONFIG_PATH}:\n  {json.dumps(r)}')
+    elif action == "list" and not text:
+        listed = networks.records()
+        for r in listed:
+            print(f"  {r.get('name') or '(no name)':<20} {r['id']}  {'added ' + r['added'] if r.get('added') else ''}"
+                  + ("  <- you're on this one" if r["id"].lower() == here else ""))
+        if not listed:
+            print("No networks listed: pings only. Run `speedtests on` while connected to one.")
+    else:
+        sys.exit(__doc__)
 
 
 def test():
@@ -102,9 +136,9 @@ def open_dashboard():
     connection.run(["open", str(page)])
 
 
-COMMANDS = {"check": check, "test": test, "dashboard": open_dashboard, "run": daemon.run, "report": report,
+COMMANDS = {"check": check, "test": test, "dashboard": open_dashboard, "run": daemon.run, "report": report, "speedtests": speedtests,
             "install": launchagent.install, "uninstall": launchagent.uninstall}
-ARGS = {"report": (0, 1)}  # (min, max) extra arguments; others take none
+ARGS = {"report": (0, 1), "speedtests": (0, 99)}  # (min, max) extra arguments; others take none
 
 
 def main():

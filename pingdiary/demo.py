@@ -101,7 +101,7 @@ def main():
         db = Store(path)
         simulate(db, random.Random(1))
         db.close()
-        data = {"recent": dashboard.build_recent(path, END), "history": dashboard.build_history(path, END)}
+        data = {"recent": dashboard.build_recent(path, END, {"02:00:5e:00:00:01": "Home", "02:00:5e:00:00:02": "Cafe"}), "history": dashboard.build_history(path, END)}
     OUT.write_text("// Simulated data for the Demo switch - written by: python3 -m pingdiary.demo\n"
                    f"window.PINGDIARY_DEMO={json.dumps(data, separators=(',', ':'))};\n")
     print(f"Wrote {OUT} ({OUT.stat().st_size // 1024} KB)")
